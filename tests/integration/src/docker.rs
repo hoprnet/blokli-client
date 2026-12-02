@@ -161,6 +161,9 @@ impl DockerEnvironment {
         cmd.current_dir(&self.config.integration_dir);
         cmd.env("STACK_ID", &self.config.stack_id);
         cmd.env("BLOKLID_IMAGE", &self.config.bloklid_image);
+        cmd.env("ANVIL_ACCOUNTS", self.config.anvil_accounts.to_string());
+        cmd.env("ANVIL_BALANCE", self.config.anvil_balance.to_string());
+        cmd.env("ANVIL_BLOCK_TIME", &self.config.anvil_block_time);
         cmd.env(
             "ANVIL_PORT",
             self.config

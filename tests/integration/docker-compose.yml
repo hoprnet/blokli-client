@@ -7,6 +7,10 @@ services:
     container_name: blokli-${STACK_ID:-default}-bloklid
     environment:
       ANVIL_HOST: 0.0.0.0
+      # Defaults match the image entrypoint; overridden by the load test for larger account sets
+      ANVIL_ACCOUNTS: ${ANVIL_ACCOUNTS:-10}
+      ANVIL_BALANCE: ${ANVIL_BALANCE:-10000}
+      ANVIL_BLOCK_TIME: ${ANVIL_BLOCK_TIME:-1}
       BLOKLI_INDEXER_ENABLE_SAFE_INDEXING: "true"
       RUST_LOG: ${BLOKLI_TEST_RUST_LOG:-info}
       # Unmined transaction timeout; the default 300 s would make the unmined tests take minutes. Override from the host
