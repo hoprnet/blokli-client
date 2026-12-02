@@ -4,6 +4,7 @@ pub mod constants;
 pub mod curvy_sdk;
 mod docker;
 pub mod fixtures;
+pub mod load;
 pub mod rpc;
 pub mod transaction;
 mod util;

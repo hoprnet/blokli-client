@@ -5,6 +5,7 @@ use blokli_client::api::{BlokliQueryClient, SafeSelector};
 use blokli_integration_tests::{
     constants::parsed_safe_balance,
     fixtures::{IntegrationFixture, integration_fixture as fixture, poll_until},
+    load,
 };
 use rstest::*;
 use serial_test::serial;
@@ -129,5 +130,25 @@ async fn open_multiple_channels_simultaneously(#[future(awt)] fixture: Integrati
 
     let _ = futures::future::try_join_all(open_channel_futs).await?;
 
+    Ok(())
+}
+
+#[rstest]
+#[test_log::test(tokio::test)]
+#[serial]
+#[ignore = "load scenario; run with `just load-test`"]
+/// Runs the load scenario configured through `LOAD_*` environment variables and writes the JSON result to
+/// `LOAD_RESULT_PATH`. Needs `ANVIL_ACCOUNTS` of at least `LOAD_NODES + 1`.
+async fn load_scenario(#[future(awt)] fixture: IntegrationFixture) -> Result<()> {
+    let params = load::LoadParams::from_env()?;
+    let report = load::run_scenario(&fixture, params).await?;
+    let path = load::result_path();
+    load::write_report(&report, &path).await?;
+
+    tracing::info!(path = %path.display(), missing = report.events.totals.missing, "load result written");
+    assert!(
+        report.events.totals.expected > 0,
+        "the scenario produced no expected events"
+    );
     Ok(())
 }
