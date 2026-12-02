@@ -148,7 +148,10 @@ BLOKLI_TEST_REMOTE_IMAGE='europe-west3-docker.pkg.dev/hoprassociation/docker-ima
   just load-test
 ```
 
-The recipe sets `ANVIL_ACCOUNTS` to `LOAD_NODES + 1` and `ANVIL_BLOCK_TIME` to `2.5` unless they are already set. Use
+The recipe sets `ANVIL_ACCOUNTS` to `LOAD_NODES + 1` and `ANVIL_BLOCK_TIME` to `2.5` unless they are already set. It also sets `BLOKLI_DEPLOY_CURVY=false` (the load scenario does not use Curvy, and this skips the Curvy contract deployment) and
+`BLOKLI_TEST_READINESS_TIMEOUT_SECS=600` (default 120). Image startup deploys the contracts with about forty sequential transactions,
+each waiting for a block, so it takes roughly 40 times the block time: about 100 s at 2.5 s, several minutes under amd64 emulation.
+Raise `BLOKLI_TEST_READINESS_TIMEOUT_SECS` for slower blocks or hosts. Use
 `BLOKLI_TEST_IMAGE` (default `bloklid-anvil:integration-test`) to run an image that is already tagged locally; it is passed to
 `docker compose` as `BLOKLID_IMAGE`. Parameters (environment variables): `LOAD_NODES` (50), `LOAD_OBSERVERS` (5),
 `LOAD_SUBS_PER_CLIENT` (2, at most 3: channels, accounts, safe deployments), `LOAD_SPREAD_SECS` (30, window over which nodes start),
