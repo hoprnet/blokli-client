@@ -25,7 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use blokli_client::{
     BlokliClient, BlokliClientConfig, SubscriptionHealthHandle,
     api::{
@@ -50,6 +50,8 @@ const ENV_SPREAD_SECS: &str = "LOAD_SPREAD_SECS";
 const ENV_STEP_DELAY_SECS: &str = "LOAD_STEP_DELAY_SECS";
 const ENV_DRAIN_SECS: &str = "LOAD_DRAIN_SECS";
 const ENV_READY_TIMEOUT_SECS: &str = "LOAD_READY_TIMEOUT_SECS";
+const ENV_READY_GRACE_SECS: &str = "LOAD_READY_GRACE_SECS";
+const ENV_PEER_WAIT_MARGIN_SECS: &str = "LOAD_PEER_WAIT_MARGIN_SECS";
 const ENV_RESULT_PATH: &str = "LOAD_RESULT_PATH";
 const ENV_CLIENT_COMMIT: &str = "LOAD_CLIENT_COMMIT";
 
@@ -57,8 +59,12 @@ const DEFAULT_RESULT_PATH: &str = "load-result.json";
 /// How long finalizing a closure is retried while the notice period has not elapsed.
 const FINALIZE_TIMEOUT: Duration = Duration::from_secs(60);
 const FINALIZE_RETRY_INTERVAL: Duration = Duration::from_millis(500);
-/// Slack on top of the schedule when waiting for a peer node to announce.
-const PEER_WAIT_MARGIN_SECS: u64 = 120;
+/// Upper bound of one finalize attempt, so a hung confirmation does not stall the node.
+const FINALIZE_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Default peer wait margin: a fixed part plus a part that grows with the number of nodes, because a large run
+/// queues more transactions per block.
+const PEER_WAIT_BASE_SECS: u64 = 60;
+const PEER_WAIT_PER_NODE_SECS: u64 = 3;
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(200);
 const DRAIN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -92,18 +98,25 @@ pub struct LoadParams {
     pub drain_secs: u64,
     /// How long to wait for every observer subscription to connect before the nodes start, in seconds.
     pub ready_timeout_secs: u64,
+    /// Extra wait after every subscription reports a connection, in seconds (see [`Observer::is_ready`]).
+    pub ready_grace_secs: u64,
+    /// Slack on top of the schedule when a node waits for its peer to announce, in seconds.
+    pub peer_wait_margin_secs: u64,
 }
 
 impl LoadParams {
     pub fn from_env() -> Result<Self> {
+        let nodes: usize = env_or(ENV_NODES, 50)?;
         let params = Self {
-            nodes: env_or(ENV_NODES, 50)?,
+            nodes,
             observers: env_or(ENV_OBSERVERS, 5)?,
             subs_per_client: env_or(ENV_SUBS_PER_CLIENT, 2)?,
             spread_secs: env_or(ENV_SPREAD_SECS, 30)?,
             step_delay_secs: env_or(ENV_STEP_DELAY_SECS, 5)?,
             drain_secs: env_or(ENV_DRAIN_SECS, 60)?,
             ready_timeout_secs: env_or(ENV_READY_TIMEOUT_SECS, 30)?,
+            ready_grace_secs: env_or(ENV_READY_GRACE_SECS, 3)?,
+            peer_wait_margin_secs: env_or(ENV_PEER_WAIT_MARGIN_SECS, default_peer_wait_margin_secs(nodes))?,
         };
         params.validate()?;
         Ok(params)
@@ -122,6 +135,11 @@ impl LoadParams {
         );
         Ok(())
     }
+}
+
+/// Default margin of the peer wait for a run with `nodes` nodes.
+pub fn default_peer_wait_margin_secs(nodes: usize) -> u64 {
+    PEER_WAIT_BASE_SECS.saturating_add(PEER_WAIT_PER_NODE_SECS.saturating_mul(nodes as u64))
 }
 
 fn env_or<T: FromStr>(name: &str, default: T) -> Result<T>
@@ -309,6 +327,14 @@ pub struct ObserverReport {
     pub health_failures: u64,
 }
 
+impl ObserverReport {
+    /// The observer lost a subscription for good: a stream ended or could not be opened. Reconnects (visible in
+    /// `connections` and `health_failures`) are not counted here.
+    pub fn lost_subscription(&self) -> bool {
+        self.stream_ends > 0 || self.open_failures > 0
+    }
+}
+
 /// The JSON document written at the end of a run.
 #[derive(Clone, Debug, Serialize)]
 pub struct LoadReport {
@@ -322,6 +348,16 @@ pub struct LoadReport {
     pub events: EventReport,
     /// Known limits of how events are matched.
     pub notes: Vec<String>,
+}
+
+impl LoadReport {
+    /// Number of observers that lost a subscription during the run.
+    pub fn observers_lost_subscription(&self) -> usize {
+        self.observers
+            .iter()
+            .filter(|observer| observer.lost_subscription())
+            .count()
+    }
 }
 
 const REPORT_NOTES: [&str; 3] = [
@@ -449,6 +485,10 @@ impl Observer {
     }
 
     /// Every subscription exists and the server accepted its connection at least once.
+    ///
+    /// `connections` is incremented when the HTTP response headers arrive (`SSE::Connected` in the subscription hub),
+    /// which is before the server is known to have registered the subscription. The run therefore adds a grace
+    /// period (`LOAD_READY_GRACE_SECS`) after this check.
     fn is_ready(&self) -> bool {
         let handles = self.shared.health();
         handles.len() == self.kinds.len() && handles.iter().all(|handle| handle.get().connections >= 1)
@@ -625,7 +665,7 @@ async fn run_node_lifecycle(
         .await?;
 
     // The destination must be announced before a channel to it can be opened.
-    let wait = Duration::from_secs(params.spread_secs + 4 * params.step_delay_secs + PEER_WAIT_MARGIN_SECS);
+    let wait = Duration::from_secs(params.spread_secs + 4 * params.step_delay_secs + params.peer_wait_margin_secs);
     let peer_announced = {
         let peer_state = tokio::time::timeout(wait, peer_state.wait_for(|state| *state != NodeState::Pending))
             .await
@@ -656,10 +696,14 @@ async fn run_node_lifecycle(
     let deadline = Instant::now() + FINALIZE_TIMEOUT;
     let (tx, sent_at) = loop {
         let sent_at = Instant::now();
-        match fixture
-            .finalize_outgoing_channel_closure(owner, peer, &safe.module_address)
-            .await
-        {
+        // Errors cannot be told apart reliably, so every error is retried; each attempt is bounded.
+        let attempt = tokio::time::timeout(
+            FINALIZE_ATTEMPT_TIMEOUT,
+            fixture.finalize_outgoing_channel_closure(owner, peer, &safe.module_address),
+        )
+        .await
+        .unwrap_or_else(|_| Err(anyhow!("finalize attempt timed out after {FINALIZE_ATTEMPT_TIMEOUT:?}")));
+        match attempt {
             Ok(tx) => break (tx, sent_at),
             Err(error) if Instant::now() < deadline => {
                 warn!(error = ?error, "closure not finalizable yet, retrying");
@@ -708,6 +752,7 @@ pub async fn run_scenario(fixture: &IntegrationFixture, params: LoadParams) -> R
         })
         .collect();
     wait_for_observers(&observers, Duration::from_secs(params.ready_timeout_secs)).await?;
+    tokio::time::sleep(Duration::from_secs(params.ready_grace_secs)).await;
     info!(observers = observers.len(), "observer subscriptions connected");
 
     let ledger: Ledger = Arc::default();
@@ -916,6 +961,39 @@ mod tests {
     }
 
     #[test]
+    fn peer_wait_margin_scales_with_nodes() {
+        assert_eq!(default_peer_wait_margin_secs(50), 210);
+        assert!(default_peer_wait_margin_secs(2000) > default_peer_wait_margin_secs(50));
+    }
+
+    #[test]
+    fn lost_subscription_ignores_reconnects() {
+        let observer = ObserverReport {
+            kinds: vec![SubscriptionKind::Channels],
+            stream_errors: 3,
+            stream_ends: 0,
+            open_failures: 0,
+            connections: 4,
+            health_failures: 2,
+        };
+        assert!(!observer.lost_subscription());
+        assert!(
+            ObserverReport {
+                stream_ends: 1,
+                ..observer.clone()
+            }
+            .lost_subscription()
+        );
+        assert!(
+            ObserverReport {
+                open_failures: 1,
+                ..observer
+            }
+            .lost_subscription()
+        );
+    }
+
+    #[test]
     fn params_reject_unusable_values() {
         let valid = LoadParams {
             nodes: 50,
@@ -925,6 +1003,8 @@ mod tests {
             step_delay_secs: 5,
             drain_secs: 60,
             ready_timeout_secs: 30,
+            ready_grace_secs: 3,
+            peer_wait_margin_secs: 210,
         };
         assert!(valid.validate().is_ok());
         assert!(
