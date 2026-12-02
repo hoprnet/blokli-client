@@ -134,6 +134,30 @@ The command builds a cacheable Nextest archive, pulls the self-contained `blokli
 binary. The image embeds Anvil, deployed HOPR contracts, and Blokli. Replace `<digest>` with the immutable digest to test; explicitly
 setting `BLOKLI_TEST_REMOTE_IMAGE` overrides the pinned default image.
 
+### Load test
+
+`tests/integration/tests/blokli_load.rs` holds an `#[ignore]`d load scenario that the integration job never runs. Simulated nodes
+(EOA + Safe, real Anvil transactions) run the safe, announce, approve, open channel, initiate and finalize closure lifecycle on a
+randomized schedule while observer `BlokliClient`s hold merged subscriptions. The run writes one JSON file with the parameters, the
+p50/p95/p99 delay between each transaction and the matching subscription event, the expected, received and missing event counts, the
+image and the client commit.
+
+```bash
+BLOKLI_TEST_REMOTE_IMAGE='europe-west3-docker.pkg.dev/hoprassociation/docker-images/bloklid-anvil:latest'   LOAD_NODES=50 LOAD_OBSERVERS=5 LOAD_RESULT_PATH=load-result.json   just load-test
+```
+
+The recipe sets `ANVIL_ACCOUNTS` to `LOAD_NODES + 1` and `ANVIL_BLOCK_TIME` to `2.5` unless they are already set. Use
+`BLOKLI_TEST_IMAGE` (default `bloklid-anvil:integration-test`) to run an image that is already tagged locally; it is passed to
+`docker compose` as `BLOKLID_IMAGE`. Parameters (environment variables): `LOAD_NODES` (50), `LOAD_OBSERVERS` (5),
+`LOAD_SUBS_PER_CLIENT` (2, at most 3: channels, accounts, safe deployments), `LOAD_SPREAD_SECS` (30, window over which nodes start),
+`LOAD_STEP_DELAY_SECS` (5, upper bound of the random pause between actions), `LOAD_DRAIN_SECS` (60, wait for late events),
+`LOAD_SETTLE_SECS` (5), `LOAD_RESULT_PATH` (`load-result.json`).
+
+Subscription payloads carry no transaction hash or block number, so events are matched by identity: owner chain key for safe
+deployments and announcements, channel id plus status for channel updates. The latency starts just before the transaction is
+submitted and therefore includes block inclusion. The Anvil settings can also be changed for other runs through `ANVIL_ACCOUNTS`,
+`ANVIL_BALANCE` and `ANVIL_BLOCK_TIME`.
+
 ## Repository Layout
 
 - `client/src/api/`: schema-facing GraphQL modules

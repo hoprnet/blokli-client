@@ -87,6 +87,12 @@ nextest-package package:
 test-integration:
     nix run -L .#test-integration
 
+# Run the ignored load scenario locally (see README, "Load test"); needs docker
+load-test:
+    ANVIL_ACCOUNTS="${ANVIL_ACCOUNTS:-$(( ${LOAD_NODES:-50} + 1 ))}" \
+    ANVIL_BLOCK_TIME="${ANVIL_BLOCK_TIME:-2.5}" \
+    cargo test -p blokli-integration-tests --test blokli_load -- --ignored --nocapture load_scenario
+
 # ============================================================================
 # Code Quality
 # ============================================================================
