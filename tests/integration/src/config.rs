@@ -69,6 +69,16 @@ pub struct TestConfig {
     )]
     pub http_timeout: Duration,
 
+    /// How long to wait for the stack to become ready and to index its bootstrap transactions. Startup runs about
+    /// forty sequential transactions, so it grows with the anvil block time.
+    #[arg(
+        long,
+        env = "BLOKLI_TEST_READINESS_TIMEOUT_SECS",
+        default_value = "120",
+        value_parser = clap::value_parser!(u64).map(Duration::from_secs)
+    )]
+    pub readiness_timeout: Duration,
+
     #[arg(long, env = "BLOKLI_TEST_CONFIRMATIONS", default_value_t = 1)]
     pub tx_confirmations: usize,
 
@@ -386,6 +396,7 @@ mod tests {
         assert_eq!(cfg.anvil_accounts, 10);
         assert_eq!(cfg.anvil_balance, 10_000);
         assert_eq!(cfg.anvil_block_time, "1");
+        assert_eq!(cfg.readiness_timeout, std::time::Duration::from_secs(120));
     }
 
     #[test]

@@ -76,12 +76,8 @@ use tokio::sync::OnceCell;
 use tracing::{debug, info, warn};
 
 use crate::{
-    anvil::AnvilAccount,
-    config::TestConfig,
-    constants::{STACK_STARTUP_WAIT, subscription_timeout},
-    docker::DockerEnvironment,
-    rpc::RpcClient,
-    transaction::TransactionBuilder as TestTransactionBuilder,
+    anvil::AnvilAccount, config::TestConfig, constants::subscription_timeout, docker::DockerEnvironment,
+    rpc::RpcClient, transaction::TransactionBuilder as TestTransactionBuilder,
 };
 
 #[derive(Clone)]
@@ -1035,11 +1031,11 @@ impl IntegrationFixtureInner {
     }
 }
 
-async fn wait_for_blokli_ready(client: &BlokliClient) -> Result<()> {
+async fn wait_for_blokli_ready(client: &BlokliClient, timeout: Duration) -> Result<()> {
     let mut health_stream = client
         .subscribe_health()
         .context("failed to subscribe to blokli health readiness stream")?;
-    let deadline = Instant::now() + STACK_STARTUP_WAIT;
+    let deadline = Instant::now() + timeout;
     let mut last_observation = "no readiness event received".to_string();
 
     loop {
@@ -1047,7 +1043,7 @@ async fn wait_for_blokli_ready(client: &BlokliClient) -> Result<()> {
         if remaining.is_zero() {
             return Err(anyhow::anyhow!(
                 "timed out waiting for blokli readiness via health subscription after {}s (last observation: {})",
-                STACK_STARTUP_WAIT.as_secs(),
+                timeout.as_secs(),
                 last_observation
             ));
         }
@@ -1072,7 +1068,7 @@ async fn wait_for_blokli_ready(client: &BlokliClient) -> Result<()> {
             Err(_) => {
                 return Err(anyhow::anyhow!(
                     "timed out waiting for blokli readiness via health subscription after {}s (last observation: {})",
-                    STACK_STARTUP_WAIT.as_secs(),
+                    timeout.as_secs(),
                     last_observation
                 ));
             }
@@ -1080,16 +1076,16 @@ async fn wait_for_blokli_ready(client: &BlokliClient) -> Result<()> {
     }
 }
 
-async fn wait_for_blokli_indexed_block(client: &BlokliClient, rpc: &RpcClient) -> Result<()> {
+async fn wait_for_blokli_indexed_block(client: &BlokliClient, rpc: &RpcClient, timeout: Duration) -> Result<()> {
     let target_block = rpc
         .block_number()
         .await
         .context("failed to query RPC block number after integration bootstrap")?;
-    let deadline = Instant::now() + STACK_STARTUP_WAIT;
+    let deadline = Instant::now() + timeout;
 
     info!(
         target_block,
-        seconds = STACK_STARTUP_WAIT.as_secs(),
+        seconds = timeout.as_secs(),
         "waiting for blokli to index bootstrap transactions"
     );
 
@@ -1116,7 +1112,7 @@ async fn wait_for_blokli_indexed_block(client: &BlokliClient, rpc: &RpcClient) -
         if Instant::now() >= deadline {
             return Err(anyhow::anyhow!(
                 "timed out waiting for blokli to index bootstrap transactions after {}s (last observation: {})",
-                STACK_STARTUP_WAIT.as_secs(),
+                timeout.as_secs(),
                 last_observation
             ));
         }
@@ -1162,11 +1158,11 @@ pub async fn build_integration_fixture() -> Result<IntegrationFixture> {
     }
     let client = BlokliClient::new(config.bloklid_url().clone(), BlokliClientConfig::default());
     info!(
-        seconds = STACK_STARTUP_WAIT.as_secs(),
+        seconds = config.readiness_timeout.as_secs(),
         base_url = %client.base_url(),
         "waiting for integration stack readiness"
     );
-    wait_for_blokli_ready(&client).await?;
+    wait_for_blokli_ready(&client, config.readiness_timeout).await?;
     let accounts = docker.fetch_anvil_accounts()?;
 
     let rpc = RpcClient::new(config.rpc_url().as_str(), config.http_timeout)?;
@@ -1226,7 +1222,7 @@ pub async fn build_integration_fixture() -> Result<IntegrationFixture> {
         }),
     };
 
-    wait_for_blokli_indexed_block(fixture.client(), fixture.rpc()).await?;
+    wait_for_blokli_indexed_block(fixture.client(), fixture.rpc(), fixture.config().readiness_timeout).await?;
 
     register_shutdown_hook();
 

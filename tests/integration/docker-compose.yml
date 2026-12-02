@@ -11,6 +11,8 @@ services:
       ANVIL_ACCOUNTS: ${ANVIL_ACCOUNTS:-10}
       ANVIL_BALANCE: ${ANVIL_BALANCE:-10000}
       ANVIL_BLOCK_TIME: ${ANVIL_BLOCK_TIME:-1}
+      # Curvy contracts are only needed by the Curvy tests; the load run switches them off to shorten startup
+      BLOKLI_DEPLOY_CURVY: ${BLOKLI_DEPLOY_CURVY:-true}
       BLOKLI_INDEXER_ENABLE_SAFE_INDEXING: "true"
       RUST_LOG: ${BLOKLI_TEST_RUST_LOG:-info}
       # Unmined transaction timeout; the default 300 s would make the unmined tests take minutes. Override from the host
