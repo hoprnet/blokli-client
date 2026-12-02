@@ -89,6 +89,7 @@ test-integration:
 
 # Run the ignored load scenario locally (see README, "Load test"); needs docker
 load-test:
+    @case "${LOAD_NODES:-50}" in ''|*[!0-9]*) echo "LOAD_NODES must be a positive integer, got '${LOAD_NODES}'" >&2; exit 1;; esac
     ANVIL_ACCOUNTS="${ANVIL_ACCOUNTS:-$(( ${LOAD_NODES:-50} + 1 ))}" \
     ANVIL_BLOCK_TIME="${ANVIL_BLOCK_TIME:-2.5}" \
     cargo test -p blokli-integration-tests --test blokli_load -- --ignored --nocapture load_scenario
