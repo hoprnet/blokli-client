@@ -140,10 +140,12 @@ setting `BLOKLI_TEST_REMOTE_IMAGE` overrides the pinned default image.
 (EOA + Safe, real Anvil transactions) run the safe, announce, approve, open channel, initiate and finalize closure lifecycle on a
 randomized schedule while observer `BlokliClient`s hold merged subscriptions. The run writes one JSON file with the parameters, the
 p50/p95/p99 delay between each transaction and the matching subscription event, the expected, received and missing event counts, the
-image and the client commit.
+per-observer stream errors, stream ends and connection counts, the image and the client commit.
 
 ```bash
-BLOKLI_TEST_REMOTE_IMAGE='europe-west3-docker.pkg.dev/hoprassociation/docker-images/bloklid-anvil:latest'   LOAD_NODES=50 LOAD_OBSERVERS=5 LOAD_RESULT_PATH=load-result.json   just load-test
+BLOKLI_TEST_REMOTE_IMAGE='europe-west3-docker.pkg.dev/hoprassociation/docker-images/bloklid-anvil:latest' \
+  LOAD_NODES=50 LOAD_OBSERVERS=5 LOAD_RESULT_PATH=load-result.json \
+  just load-test
 ```
 
 The recipe sets `ANVIL_ACCOUNTS` to `LOAD_NODES + 1` and `ANVIL_BLOCK_TIME` to `2.5` unless they are already set. Use
@@ -151,12 +153,29 @@ The recipe sets `ANVIL_ACCOUNTS` to `LOAD_NODES + 1` and `ANVIL_BLOCK_TIME` to `
 `docker compose` as `BLOKLID_IMAGE`. Parameters (environment variables): `LOAD_NODES` (50), `LOAD_OBSERVERS` (5),
 `LOAD_SUBS_PER_CLIENT` (2, at most 3: channels, accounts, safe deployments), `LOAD_SPREAD_SECS` (30, window over which nodes start),
 `LOAD_STEP_DELAY_SECS` (5, upper bound of the random pause between actions), `LOAD_DRAIN_SECS` (60, wait for late events),
-`LOAD_SETTLE_SECS` (5), `LOAD_RESULT_PATH` (`load-result.json`).
+`LOAD_READY_TIMEOUT_SECS` (30, wait for every observer subscription to connect before the nodes start), `LOAD_RESULT_PATH`
+(`load-result.json`). The Anvil settings can also be changed for other runs through `ANVIL_ACCOUNTS`, `ANVIL_BALANCE` and
+`ANVIL_BLOCK_TIME`.
 
-Subscription payloads carry no transaction hash or block number, so events are matched by identity: owner chain key for safe
-deployments and announcements, channel id plus status for channel updates. The latency starts just before the transaction is
-submitted and therefore includes block inclusion. The Anvil settings can also be changed for other runs through `ANVIL_ACCOUNTS`,
-`ANVIL_BALANCE` and `ANVIL_BLOCK_TIME`.
+How to read the result:
+
+- The test writes the report first and then fails only when a node lifecycle failed or no event was received. Missing events and
+  latency are informational in this version; a regression gate on them comes later.
+- `events.totals.expected` is events times the observers holding that subscription kind, not the number of transactions.
+  `events.per_kind` holds counts only; the percentiles are computed over all received events together.
+- `observers[]` lists stream errors, stream ends and connections per observer. The harness never re-opens a subscription silently,
+  so missing events can be attributed to a harness-side stream problem or to Blokli. A connection count above one per subscription
+  means that it reconnected.
+- `environment.anvil_block_time_secs` is `null` when the stack was not started from this configuration (external stack or explicit
+  URLs), because the real value is unknown there. `anvil_accounts` is the number of accounts the stack really has.
+
+Matching limits. Subscription payloads carry no transaction hash or block number, so events are matched by identity: owner chain
+key for safe deployments, chain key plus a non-empty multiaddress list for announcements, and channel id plus status for channel
+updates. An account subscription also emits for other reasons, so any later update of an announced account would match as well; the
+first arrival after submission wins. The latency starts just before the transaction is submitted and therefore includes block
+inclusion. For safe deployments it also includes the fixture's confirmation wait and indexer poll, and safes that already existed
+produce no expectation. Closure is finalized by retrying until the notice period has elapsed, so the finalize latency starts at the
+successful attempt.
 
 ## Repository Layout
 
