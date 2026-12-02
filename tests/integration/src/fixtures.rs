@@ -1149,6 +1149,9 @@ where
     }
 }
 
+/// Maximum number of accounts funded by one multicall, which keeps its gas well below the block gas limit.
+const FUNDING_BATCH_SIZE: usize = 100;
+
 pub async fn build_integration_fixture() -> Result<IntegrationFixture> {
     let config: Arc<TestConfig> = Arc::new(TestConfig::load()?);
     let mut docker = DockerEnvironment::new(config.clone());
@@ -1200,8 +1203,12 @@ pub async fn build_integration_fixture() -> Result<IntegrationFixture> {
         .context("timed out granting the integration deployer HOPR token minter access")??;
 
     let external_addresses: Vec<Address> = accounts.iter().skip(1).map(AnvilAccount::to_alloy_address).collect();
-    let amounts = vec![U256::from(1_000_000_000_000_000_000_000u128); external_addresses.len()];
-    let total_transferred_amount = transfer_or_mint_tokens(hopr_token, external_addresses, amounts).await?;
+    // A single multicall for thousands of recipients would exceed the block gas limit, so fund in batches.
+    let mut total_transferred_amount = U256::ZERO;
+    for batch in external_addresses.chunks(FUNDING_BATCH_SIZE) {
+        let amounts = vec![U256::from(1_000_000_000_000_000_000_000u128); batch.len()];
+        total_transferred_amount += transfer_or_mint_tokens(hopr_token.clone(), batch.to_vec(), amounts).await?;
+    }
 
     info!(
         total=?total_transferred_amount,
