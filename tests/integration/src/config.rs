@@ -84,6 +84,10 @@ pub struct TestConfig {
     #[arg(long, env = "ANVIL_BLOCK_TIME", default_value = DEFAULT_ANVIL_BLOCK_TIME)]
     pub anvil_block_time: String,
 
+    /// Whether the stack was started from this configuration, so the `ANVIL_*` settings describe it.
+    #[arg(skip = false)]
+    pub anvil_settings_applied: bool,
+
     #[arg(long, env = "BLOKLI_TEST_STACK_ID", default_value_t = default_stack_id())]
     pub stack_id: String,
 
@@ -117,6 +121,8 @@ impl TestConfig {
             "ANVIL_BLOCK_TIME must be a positive number of seconds, got {:?}",
             self.anvil_block_time
         );
+
+        self.anvil_settings_applied = !self.external_stack && self.bloklid_url.is_none() && self.rpc_url.is_none();
 
         let (project_root, integration_dir) = resolve_paths()?;
         self.project_root = project_root;
