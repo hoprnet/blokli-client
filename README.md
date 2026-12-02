@@ -153,19 +153,23 @@ The recipe sets `ANVIL_ACCOUNTS` to `LOAD_NODES + 1` and `ANVIL_BLOCK_TIME` to `
 `docker compose` as `BLOKLID_IMAGE`. Parameters (environment variables): `LOAD_NODES` (50), `LOAD_OBSERVERS` (5),
 `LOAD_SUBS_PER_CLIENT` (2, at most 3: channels, accounts, safe deployments), `LOAD_SPREAD_SECS` (30, window over which nodes start),
 `LOAD_STEP_DELAY_SECS` (5, upper bound of the random pause between actions), `LOAD_DRAIN_SECS` (60, wait for late events),
-`LOAD_READY_TIMEOUT_SECS` (30, wait for every observer subscription to connect before the nodes start), `LOAD_RESULT_PATH`
-(`load-result.json`). The Anvil settings can also be changed for other runs through `ANVIL_ACCOUNTS`, `ANVIL_BALANCE` and
+`LOAD_READY_TIMEOUT_SECS` (30, wait for every observer subscription to connect before the nodes start), `LOAD_READY_GRACE_SECS`
+(3, extra wait after that, because a connection is counted when the response headers arrive, before the server is known to have
+registered the subscription), `LOAD_PEER_WAIT_MARGIN_SECS` (60 + 3 per node, slack when a node waits for its peer to announce),
+`LOAD_RESULT_PATH` (`load-result.json`). The Anvil settings can also be changed for other runs through `ANVIL_ACCOUNTS`, `ANVIL_BALANCE` and
 `ANVIL_BLOCK_TIME`.
 
 How to read the result:
 
-- The test writes the report first and then fails only when a node lifecycle failed or no event was received. Missing events and
+- The test writes the report first and then fails only when a node lifecycle failed, no event was received, or an observer lost a
+  subscription. Missing events and
   latency are informational in this version; a regression gate on them comes later.
 - `events.totals.expected` is events times the observers holding that subscription kind, not the number of transactions.
   `events.per_kind` holds counts only; the percentiles are computed over all received events together.
-- `observers[]` lists stream errors, stream ends and connections per observer. The harness never re-opens a subscription silently,
-  so missing events can be attributed to a harness-side stream problem or to Blokli. A connection count above one per subscription
-  means that it reconnected.
+- `observers[]` lists stream errors, stream ends and connections per observer. The harness never re-opens a subscription itself,
+  so a stream end or a subscription that could not be opened fails the test. The client does reconnect on its own; reconnects are
+  visible only through `connections` (above one per subscription) and `health_failures`. Events published during a reconnect gap
+  are reported as missing.
 - `environment.anvil_block_time_secs` is `null` when the stack was not started from this configuration (external stack or explicit
   URLs), because the real value is unknown there. `anvil_accounts` is the number of accounts the stack really has.
 
@@ -175,7 +179,8 @@ updates. An account subscription also emits for other reasons, so any later upda
 first arrival after submission wins. The latency starts just before the transaction is submitted and therefore includes block
 inclusion. For safe deployments it also includes the fixture's confirmation wait and indexer poll, and safes that already existed
 produce no expectation. Closure is finalized by retrying until the notice period has elapsed, so the finalize latency starts at the
-successful attempt.
+successful attempt. If an attempt is mined but returns an error (for example a confirmation timeout), the next attempt fails as
+"already closed" and the node is reported as failed although the Closed event arrived. Each finalize attempt is bounded by 30 s.
 
 ## Repository Layout
 
