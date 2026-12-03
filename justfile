@@ -90,9 +90,13 @@ test-integration:
 # Run the ignored load scenario locally (see README, "Load test"); needs docker
 load-test:
     @case "${LOAD_NODES:-50}" in ''|*[!0-9]*) echo "LOAD_NODES must be a positive integer, got '${LOAD_NODES}'" >&2; exit 1;; esac
+    if [ "${BLOKLI_IMAGE_HAS_BLOCK_TIME_OVERRIDE:-}" = 1 ]; then export BLOKLI_EXPECTED_BLOCK_TIME_MS="${BLOKLI_EXPECTED_BLOCK_TIME_MS:-$(awk -v s="${ANVIL_BLOCK_TIME:-2.5}" 'BEGIN { printf "%d", s * 1000 }')}"; fi; \
     ANVIL_ACCOUNTS="${ANVIL_ACCOUNTS:-$(( ${LOAD_NODES:-50} + 1 ))}" \
     ANVIL_BLOCK_TIME="${ANVIL_BLOCK_TIME:-2.5}" \
     BLOKLI_DEPLOY_CURVY="${BLOKLI_DEPLOY_CURVY:-false}" \
+    BLOKLI_TEST_CLIENT_TIMEOUT_SECS="${BLOKLI_TEST_CLIENT_TIMEOUT_SECS:-3}" \
+    BLOKLI_TEST_TRACK_SUBMISSIONS="${BLOKLI_TEST_TRACK_SUBMISSIONS:-true}" \
+    BLOKLI_API_TRANSACTIONS_UNMINED_TIMEOUT="${BLOKLI_API_TRANSACTIONS_UNMINED_TIMEOUT:-45s}" \
     BLOKLI_TEST_READINESS_TIMEOUT_SECS="${BLOKLI_TEST_READINESS_TIMEOUT_SECS:-600}" \
     cargo test -p blokli-integration-tests --test blokli_load -- --ignored --nocapture load_scenario
 

@@ -10,6 +10,7 @@ use blokli_client::{
     BlokliClient, BlokliClientConfig,
     api::{
         AccountSelector, BlokliQueryClient, BlokliSubscriptionClient, BlokliTransactionClient, SafeSelector,
+        TransactionTrackingOutcome,
         types::{ReadinessState, Safe},
     },
 };
@@ -452,8 +453,33 @@ impl IntegrationFixture {
         Ok(tx_id)
     }
 
+    /// Submits the signed transaction like the hoprd connector does: a request that returns a tracking id, then the
+    /// tracking subscription until Blokli reports the transaction confirmed. Returns the on-chain transaction hash.
+    async fn submit_and_track_until_confirmed(&self, signed_bytes: &[u8]) -> Result<[u8; 32]> {
+        let tx_id = self.submit_and_track_tx(signed_bytes).await?;
+        let outcome = self
+            .client()
+            .track_transaction(tx_id, TRACKING_DEADLINE)
+            .await
+            .context("tracking the submitted transaction failed")?;
+        match outcome {
+            TransactionTrackingOutcome::Confirmed(transaction) => {
+                let hash = hex::decode(transaction.transaction_hash.0.trim_start_matches("0x"))
+                    .context("Blokli reported a transaction hash that is not hex")?;
+                hash.try_into()
+                    .map_err(|_| anyhow::anyhow!("Blokli reported a transaction hash of the wrong length"))
+            }
+            TransactionTrackingOutcome::StatusUnknown { tx_id } => {
+                anyhow::bail!("transaction {} was not confirmed within {TRACKING_DEADLINE:?}", tx_id)
+            }
+        }
+    }
+
     /// Submits the signed transaction and waits for the specified number of confirmations.
     pub async fn submit_and_confirm_tx(&self, signed_bytes: &[u8], confirmations: usize) -> Result<[u8; 32]> {
+        if self.config().track_submissions {
+            return self.submit_and_track_until_confirmed(signed_bytes).await;
+        }
         let receipt = self
             .client()
             .submit_and_confirm_transaction(signed_bytes, confirmations)
@@ -1145,6 +1171,9 @@ where
     }
 }
 
+/// How long a tracked transaction is followed before its status is reported as unknown.
+const TRACKING_DEADLINE: Duration = Duration::from_secs(300);
+
 /// Maximum number of accounts funded by one multicall, which keeps its gas well below the block gas limit.
 const FUNDING_BATCH_SIZE: usize = 100;
 
@@ -1156,7 +1185,13 @@ pub async fn build_integration_fixture() -> Result<IntegrationFixture> {
         docker.ensure_image_available()?;
         docker.compose_up()?;
     }
-    let client = BlokliClient::new(config.bloklid_url().clone(), BlokliClientConfig::default());
+    let client = BlokliClient::new(
+        config.bloklid_url().clone(),
+        BlokliClientConfig {
+            timeout: config.client_timeout,
+            ..Default::default()
+        },
+    );
     info!(
         seconds = config.readiness_timeout.as_secs(),
         base_url = %client.base_url(),

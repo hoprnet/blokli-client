@@ -79,6 +79,44 @@ pub struct TestConfig {
     )]
     pub readiness_timeout: Duration,
 
+    /// Timeout of the Blokli client used by the fixture. Transactions that wait for confirmation count against it, so
+    /// a heavy load run needs more than the client default.
+    #[arg(
+        long,
+        env = "BLOKLI_TEST_CLIENT_TIMEOUT_SECS",
+        default_value = "10",
+        value_parser = clap::value_parser!(u64).map(Duration::from_secs)
+    )]
+    pub client_timeout: Duration,
+
+    /// Submits transactions the way the hoprd connector does: submit with a tracking id, then follow the transaction
+    /// through the tracking subscription, instead of one request that waits for the confirmation. The wait for the
+    /// confirmation then does not count against `client_timeout`.
+    #[arg(
+        long,
+        env = "BLOKLI_TEST_TRACK_SUBMISSIONS",
+        default_value_t = false,
+        action = ArgAction::Set,
+        value_parser = BoolishValueParser::new()
+    )]
+    pub track_submissions: bool,
+
+    /// Skips the `result` archive load and the registry pull when the image tag `BLOKLI_TEST_IMAGE` already exists
+    /// locally (`BLOKLI_TEST_USE_LOCAL_IMAGE`). For images built outside the nix result, such as experiment builds.
+    #[arg(
+        long,
+        env = "BLOKLI_TEST_USE_LOCAL_IMAGE",
+        default_value_t = false,
+        action = ArgAction::Set,
+        value_parser = BoolishValueParser::new()
+    )]
+    pub use_local_image: bool,
+
+    /// Expected block time in milliseconds handed to bloklid (`BLOKLI_EXPECTED_BLOCK_TIME_MS`). Only images that
+    /// support the override read it; unset by default, so the stock image and the other tests are unaffected.
+    #[arg(long, env = "BLOKLI_EXPECTED_BLOCK_TIME_MS")]
+    pub expected_block_time_ms: Option<u64>,
+
     #[arg(long, env = "BLOKLI_TEST_CONFIRMATIONS", default_value_t = 1)]
     pub tx_confirmations: usize,
 
@@ -396,6 +434,10 @@ mod tests {
         assert_eq!(cfg.anvil_accounts, 10);
         assert_eq!(cfg.anvil_balance, 10_000);
         assert_eq!(cfg.anvil_block_time, "1");
+        assert!(!cfg.track_submissions);
+        assert!(!cfg.use_local_image);
+        assert_eq!(cfg.expected_block_time_ms, None);
+        assert_eq!(cfg.client_timeout, std::time::Duration::from_secs(10));
         assert_eq!(cfg.readiness_timeout, std::time::Duration::from_secs(120));
     }
 
