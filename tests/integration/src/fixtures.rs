@@ -10,6 +10,7 @@ use blokli_client::{
     BlokliClient, BlokliClientConfig,
     api::{
         AccountSelector, BlokliQueryClient, BlokliSubscriptionClient, BlokliTransactionClient, SafeSelector,
+        TransactionTrackingOutcome,
         types::{ReadinessState, Safe},
     },
 };
@@ -76,12 +77,8 @@ use tokio::sync::OnceCell;
 use tracing::{debug, info, warn};
 
 use crate::{
-    anvil::AnvilAccount,
-    config::TestConfig,
-    constants::{STACK_STARTUP_WAIT, subscription_timeout},
-    docker::DockerEnvironment,
-    rpc::RpcClient,
-    transaction::TransactionBuilder as TestTransactionBuilder,
+    anvil::AnvilAccount, config::TestConfig, constants::subscription_timeout, docker::DockerEnvironment,
+    rpc::RpcClient, transaction::TransactionBuilder as TestTransactionBuilder,
 };
 
 #[derive(Clone)]
@@ -456,8 +453,33 @@ impl IntegrationFixture {
         Ok(tx_id)
     }
 
+    /// Submits the signed transaction like the hoprd connector does: a request that returns a tracking id, then the
+    /// tracking subscription until Blokli reports the transaction confirmed. Returns the on-chain transaction hash.
+    async fn submit_and_track_until_confirmed(&self, signed_bytes: &[u8]) -> Result<[u8; 32]> {
+        let tx_id = self.submit_and_track_tx(signed_bytes).await?;
+        let outcome = self
+            .client()
+            .track_transaction(tx_id, TRACKING_DEADLINE)
+            .await
+            .context("tracking the submitted transaction failed")?;
+        match outcome {
+            TransactionTrackingOutcome::Confirmed(transaction) => {
+                let hash = hex::decode(transaction.transaction_hash.0.trim_start_matches("0x"))
+                    .context("Blokli reported a transaction hash that is not hex")?;
+                hash.try_into()
+                    .map_err(|_| anyhow::anyhow!("Blokli reported a transaction hash of the wrong length"))
+            }
+            TransactionTrackingOutcome::StatusUnknown { tx_id } => {
+                anyhow::bail!("transaction {} was not confirmed within {TRACKING_DEADLINE:?}", tx_id)
+            }
+        }
+    }
+
     /// Submits the signed transaction and waits for the specified number of confirmations.
     pub async fn submit_and_confirm_tx(&self, signed_bytes: &[u8], confirmations: usize) -> Result<[u8; 32]> {
+        if self.config().track_submissions {
+            return self.submit_and_track_until_confirmed(signed_bytes).await;
+        }
         let receipt = self
             .client()
             .submit_and_confirm_transaction(signed_bytes, confirmations)
@@ -1035,11 +1057,11 @@ impl IntegrationFixtureInner {
     }
 }
 
-async fn wait_for_blokli_ready(client: &BlokliClient) -> Result<()> {
+async fn wait_for_blokli_ready(client: &BlokliClient, timeout: Duration) -> Result<()> {
     let mut health_stream = client
         .subscribe_health()
         .context("failed to subscribe to blokli health readiness stream")?;
-    let deadline = Instant::now() + STACK_STARTUP_WAIT;
+    let deadline = Instant::now() + timeout;
     let mut last_observation = "no readiness event received".to_string();
 
     loop {
@@ -1047,7 +1069,7 @@ async fn wait_for_blokli_ready(client: &BlokliClient) -> Result<()> {
         if remaining.is_zero() {
             return Err(anyhow::anyhow!(
                 "timed out waiting for blokli readiness via health subscription after {}s (last observation: {})",
-                STACK_STARTUP_WAIT.as_secs(),
+                timeout.as_secs(),
                 last_observation
             ));
         }
@@ -1072,7 +1094,7 @@ async fn wait_for_blokli_ready(client: &BlokliClient) -> Result<()> {
             Err(_) => {
                 return Err(anyhow::anyhow!(
                     "timed out waiting for blokli readiness via health subscription after {}s (last observation: {})",
-                    STACK_STARTUP_WAIT.as_secs(),
+                    timeout.as_secs(),
                     last_observation
                 ));
             }
@@ -1080,16 +1102,16 @@ async fn wait_for_blokli_ready(client: &BlokliClient) -> Result<()> {
     }
 }
 
-async fn wait_for_blokli_indexed_block(client: &BlokliClient, rpc: &RpcClient) -> Result<()> {
+async fn wait_for_blokli_indexed_block(client: &BlokliClient, rpc: &RpcClient, timeout: Duration) -> Result<()> {
     let target_block = rpc
         .block_number()
         .await
         .context("failed to query RPC block number after integration bootstrap")?;
-    let deadline = Instant::now() + STACK_STARTUP_WAIT;
+    let deadline = Instant::now() + timeout;
 
     info!(
         target_block,
-        seconds = STACK_STARTUP_WAIT.as_secs(),
+        seconds = timeout.as_secs(),
         "waiting for blokli to index bootstrap transactions"
     );
 
@@ -1116,7 +1138,7 @@ async fn wait_for_blokli_indexed_block(client: &BlokliClient, rpc: &RpcClient) -
         if Instant::now() >= deadline {
             return Err(anyhow::anyhow!(
                 "timed out waiting for blokli to index bootstrap transactions after {}s (last observation: {})",
-                STACK_STARTUP_WAIT.as_secs(),
+                timeout.as_secs(),
                 last_observation
             ));
         }
@@ -1149,6 +1171,12 @@ where
     }
 }
 
+/// How long a tracked transaction is followed before its status is reported as unknown.
+const TRACKING_DEADLINE: Duration = Duration::from_secs(300);
+
+/// Maximum number of accounts funded by one multicall, which keeps its gas well below the block gas limit.
+const FUNDING_BATCH_SIZE: usize = 100;
+
 pub async fn build_integration_fixture() -> Result<IntegrationFixture> {
     let config: Arc<TestConfig> = Arc::new(TestConfig::load()?);
     let mut docker = DockerEnvironment::new(config.clone());
@@ -1157,13 +1185,19 @@ pub async fn build_integration_fixture() -> Result<IntegrationFixture> {
         docker.ensure_image_available()?;
         docker.compose_up()?;
     }
-    let client = BlokliClient::new(config.bloklid_url().clone(), BlokliClientConfig::default());
+    let client = BlokliClient::new(
+        config.bloklid_url().clone(),
+        BlokliClientConfig {
+            timeout: config.client_timeout,
+            ..Default::default()
+        },
+    );
     info!(
-        seconds = STACK_STARTUP_WAIT.as_secs(),
+        seconds = config.readiness_timeout.as_secs(),
         base_url = %client.base_url(),
         "waiting for integration stack readiness"
     );
-    wait_for_blokli_ready(&client).await?;
+    wait_for_blokli_ready(&client, config.readiness_timeout).await?;
     let accounts = docker.fetch_anvil_accounts()?;
 
     let rpc = RpcClient::new(config.rpc_url().as_str(), config.http_timeout)?;
@@ -1200,8 +1234,12 @@ pub async fn build_integration_fixture() -> Result<IntegrationFixture> {
         .context("timed out granting the integration deployer HOPR token minter access")??;
 
     let external_addresses: Vec<Address> = accounts.iter().skip(1).map(AnvilAccount::to_alloy_address).collect();
-    let amounts = vec![U256::from(1_000_000_000_000_000_000_000u128); external_addresses.len()];
-    let total_transferred_amount = transfer_or_mint_tokens(hopr_token, external_addresses, amounts).await?;
+    // A single multicall for thousands of recipients would exceed the block gas limit, so fund in batches.
+    let mut total_transferred_amount = U256::ZERO;
+    for batch in external_addresses.chunks(FUNDING_BATCH_SIZE) {
+        let amounts = vec![U256::from(1_000_000_000_000_000_000_000u128); batch.len()];
+        total_transferred_amount += transfer_or_mint_tokens(hopr_token.clone(), batch.to_vec(), amounts).await?;
+    }
 
     info!(
         total=?total_transferred_amount,
@@ -1219,7 +1257,7 @@ pub async fn build_integration_fixture() -> Result<IntegrationFixture> {
         }),
     };
 
-    wait_for_blokli_indexed_block(fixture.client(), fixture.rpc()).await?;
+    wait_for_blokli_indexed_block(fixture.client(), fixture.rpc(), fixture.config().readiness_timeout).await?;
 
     register_shutdown_hook();
 

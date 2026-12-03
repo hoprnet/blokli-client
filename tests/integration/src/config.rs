@@ -12,6 +12,9 @@ const EXTERNAL_PORT_BASE_ENV: &str = "BLOKLI_TEST_PORT_BASE";
 const EXTERNAL_RUN_ID_ENV: &str = "BLOKLI_TEST_RUN_ID";
 /// Environment variable whose value must identify the workspace root used by integration tests.
 const TEST_WORKSPACE_ROOT_ENV: &str = "BLOKLI_TEST_WORKSPACE_ROOT";
+const DEFAULT_ANVIL_ACCOUNTS: u32 = 10;
+const DEFAULT_ANVIL_BALANCE: u64 = 10_000;
+const DEFAULT_ANVIL_BLOCK_TIME: &str = "1";
 const STACK_PORT_STRIDE: u16 = 10;
 
 /// Base ports for integration test stacks. Each stack offsets from these
@@ -66,8 +69,72 @@ pub struct TestConfig {
     )]
     pub http_timeout: Duration,
 
+    /// How long to wait for the stack to become ready and to index its bootstrap transactions. Startup runs about
+    /// forty sequential transactions, so it grows with the anvil block time.
+    #[arg(
+        long,
+        env = "BLOKLI_TEST_READINESS_TIMEOUT_SECS",
+        default_value = "120",
+        value_parser = clap::value_parser!(u64).map(Duration::from_secs)
+    )]
+    pub readiness_timeout: Duration,
+
+    /// Timeout of the Blokli client used by the fixture. Transactions that wait for confirmation count against it, so
+    /// a heavy load run needs more than the client default.
+    #[arg(
+        long,
+        env = "BLOKLI_TEST_CLIENT_TIMEOUT_SECS",
+        default_value = "10",
+        value_parser = clap::value_parser!(u64).map(Duration::from_secs)
+    )]
+    pub client_timeout: Duration,
+
+    /// Submits transactions the way the hoprd connector does: submit with a tracking id, then follow the transaction
+    /// through the tracking subscription, instead of one request that waits for the confirmation. The wait for the
+    /// confirmation then does not count against `client_timeout`.
+    #[arg(
+        long,
+        env = "BLOKLI_TEST_TRACK_SUBMISSIONS",
+        default_value_t = false,
+        action = ArgAction::Set,
+        value_parser = BoolishValueParser::new()
+    )]
+    pub track_submissions: bool,
+
+    /// Skips the `result` archive load and the registry pull when the image tag `BLOKLI_TEST_IMAGE` already exists
+    /// locally (`BLOKLI_TEST_USE_LOCAL_IMAGE`). For images built outside the nix result, such as experiment builds.
+    #[arg(
+        long,
+        env = "BLOKLI_TEST_USE_LOCAL_IMAGE",
+        default_value_t = false,
+        action = ArgAction::Set,
+        value_parser = BoolishValueParser::new()
+    )]
+    pub use_local_image: bool,
+
+    /// Expected block time in milliseconds handed to bloklid (`BLOKLI_EXPECTED_BLOCK_TIME_MS`). Only images that
+    /// support the override read it; unset by default, so the stock image and the other tests are unaffected.
+    #[arg(long, env = "BLOKLI_EXPECTED_BLOCK_TIME_MS")]
+    pub expected_block_time_ms: Option<u64>,
+
     #[arg(long, env = "BLOKLI_TEST_CONFIRMATIONS", default_value_t = 1)]
     pub tx_confirmations: usize,
+
+    /// Number of funded accounts anvil creates inside the image (`ANVIL_ACCOUNTS`).
+    #[arg(long, env = "ANVIL_ACCOUNTS", default_value_t = DEFAULT_ANVIL_ACCOUNTS)]
+    pub anvil_accounts: u32,
+
+    /// Native balance in ETH of each anvil account (`ANVIL_BALANCE`).
+    #[arg(long, env = "ANVIL_BALANCE", default_value_t = DEFAULT_ANVIL_BALANCE)]
+    pub anvil_balance: u64,
+
+    /// Anvil block time in seconds; fractional values such as `2.5` are accepted (`ANVIL_BLOCK_TIME`).
+    #[arg(long, env = "ANVIL_BLOCK_TIME", default_value = DEFAULT_ANVIL_BLOCK_TIME)]
+    pub anvil_block_time: String,
+
+    /// Whether the stack was started from this configuration, so the `ANVIL_*` settings describe it.
+    #[arg(skip = false)]
+    pub anvil_settings_applied: bool,
 
     #[arg(long, env = "BLOKLI_TEST_STACK_ID", default_value_t = default_stack_id())]
     pub stack_id: String,
@@ -91,6 +158,20 @@ impl TestConfig {
     }
 
     fn finalize(&mut self) -> Result<()> {
+        ensure!(
+            self.anvil_accounts >= 1,
+            "ANVIL_ACCOUNTS must be at least 1 (the deployer account)"
+        );
+        ensure!(
+            self.anvil_block_time
+                .parse::<f64>()
+                .is_ok_and(|seconds| seconds.is_finite() && seconds > 0.0),
+            "ANVIL_BLOCK_TIME must be a positive number of seconds, got {:?}",
+            self.anvil_block_time
+        );
+
+        self.anvil_settings_applied = !self.external_stack && self.bloklid_url.is_none() && self.rpc_url.is_none();
+
         let (project_root, integration_dir) = resolve_paths()?;
         self.project_root = project_root;
         self.integration_dir = integration_dir;
@@ -344,6 +425,20 @@ mod tests {
         assert!(external_stack_assignment("blokli_load-hash", "INVALID", 20_000).is_err());
         assert!(external_stack_assignment("blokli_load-hash", "-local", 20_000).is_err());
         assert!(external_stack_assignment("blokli_load-hash", "local", u16::MAX).is_err());
+    }
+
+    #[test]
+    fn anvil_settings_default_to_the_existing_stack_behaviour() {
+        let cfg = TestConfig::try_parse_from(["test-config"]).expect("defaults should parse");
+
+        assert_eq!(cfg.anvil_accounts, 10);
+        assert_eq!(cfg.anvil_balance, 10_000);
+        assert_eq!(cfg.anvil_block_time, "1");
+        assert!(!cfg.track_submissions);
+        assert!(!cfg.use_local_image);
+        assert_eq!(cfg.expected_block_time_ms, None);
+        assert_eq!(cfg.client_timeout, std::time::Duration::from_secs(10));
+        assert_eq!(cfg.readiness_timeout, std::time::Duration::from_secs(120));
     }
 
     #[test]
