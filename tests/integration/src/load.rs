@@ -1683,7 +1683,8 @@ pub async fn run_scenario(fixture: &IntegrationFixture, params: LoadParams) -> R
         warn!(
             nodes = params.nodes,
             queue = HUB_SLOT_QUEUE_CAPACITY,
-            "the graph subscription cannot receive enough items at this size to fill the hub queue; no split is expected"
+            "the graph subscription cannot receive enough items at this size to fill the hub queue; no split is \
+             expected"
         );
     }
     let waiting: Vec<&Observer> = observers.iter().chain(node_observers.iter()).collect();

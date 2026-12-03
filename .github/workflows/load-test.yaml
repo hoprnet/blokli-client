@@ -1,3 +1,4 @@
+---
 ################################################################################
 # Load test for blokli
 #
@@ -28,8 +29,7 @@ on:
         default: "5"
       image_has_block_time_override:
         description: >-
-          The image understands BLOKLI_EXPECTED_BLOCK_TIME_MS. Without it bloklid assumes a 1 s block time on
-          anvil, whatever the block time above says.
+          The image understands BLOKLI_EXPECTED_BLOCK_TIME_MS. Without it bloklid assumes a 1 s block time on anvil, whatever the block time above says.
         type: boolean
         default: false
       scrape_metrics:

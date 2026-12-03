@@ -139,7 +139,8 @@ async fn open_multiple_channels_simultaneously(#[future(awt)] fixture: Integrati
 #[ignore = "load scenario; run with `just load-test`"]
 /// Runs the load scenario configured through `LOAD_*` environment variables and writes the JSON result to
 /// `LOAD_RESULT_PATH`. Needs `ANVIL_ACCOUNTS` of at least `LOAD_NODES + 1`. The report is written first; the test then
-/// fails on node failures, when no event was received, or when an observer, session or node subscription was lost. Missing events and latency are informational only.
+/// fails on node failures, when no event was received, or when an observer, session or node subscription was lost.
+/// Missing events and latency are informational only.
 async fn load_scenario(#[future(awt)] fixture: IntegrationFixture) -> Result<()> {
     let params = load::LoadParams::from_env()?;
     let report = load::run_scenario(&fixture, params).await?;
