@@ -1,0 +1,168 @@
+################################################################################
+# Load test for blokli
+#
+# Runs the `load_scenario` test (tests/integration/tests/blokli_load.rs) against
+# a bloklid-anvil image: simulated hoprd nodes send real transactions to anvil
+# while holding their subscriptions, and short observer sessions come and go.
+# See "Load test" in the README for the model and the result fields.
+#
+# Manual only for now. There is no schedule, so nothing runs on its own.
+################################################################################
+name: Load test
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: bloklid-anvil image to test (pulled as linux/amd64)
+        type: string
+        default: europe-west3-docker.pkg.dev/hoprassociation/docker-images/bloklid-anvil:latest
+      nodes:
+        description: Simulated nodes (each holds six subscriptions and sends about seven transactions)
+        type: choice
+        options: ["50", "100", "250", "500", "1000", "2000"]
+        default: "100"
+      block_time_secs:
+        description: Anvil block time in seconds
+        type: choice
+        options: ["2.5", "5"]
+        default: "5"
+      image_has_block_time_override:
+        description: >-
+          The image understands BLOKLI_EXPECTED_BLOCK_TIME_MS. Without it bloklid assumes a 1 s block time on
+          anvil, whatever the block time above says.
+        type: boolean
+        default: false
+      scrape_metrics:
+        description: Scrape the bloklid /metrics endpoint during the run (the image needs the subscription metrics)
+        type: boolean
+        default: false
+      step_delay_secs:
+        description: Mean pause in seconds between two actions of one node (exponential)
+        type: string
+        default: "10"
+      seed:
+        description: Seed of the random start times, pauses and observer sessions
+        type: string
+        default: "20261202"
+permissions:
+  contents: read
+# One run at a time: the machine is shared and the numbers mean nothing when two runs overlap.
+concurrency:
+  group: load-test
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  load-test:
+    name: Load test
+    # Dedicated self-hosted machine rather than a hosted VM: the result depends on a stable core count and on
+    # enough memory for thousands of clients next to the stack.
+    runs-on: [self-hosted, hetzner]
+    # A dispatch runs the workflow file of the selected branch, and this machine is shared, so only the default
+    # branch may run it.
+    if: github.ref == 'refs/heads/main'
+    # About 45 minutes of test at 2000 nodes, plus the stack start and a possible cold build.
+    timeout-minutes: 180
+    env:
+      IMAGE: ${{ inputs.image }}
+      LOAD_NODES: ${{ inputs.nodes }}
+      ANVIL_BLOCK_TIME: ${{ inputs.block_time_secs }}
+      IMAGE_HAS_OVERRIDE: ${{ inputs.image_has_block_time_override }}
+      SCRAPE_METRICS: ${{ inputs.scrape_metrics }}
+      LOAD_STEP_DELAY_SECS: ${{ inputs.step_delay_secs }}
+      LOAD_SEED: ${{ inputs.seed }}
+    steps:
+      - name: Check inputs
+        run: |
+          if ! [[ "$IMAGE" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]]; then
+            echo "::error::image contains characters that are not allowed in an image reference"
+            exit 1
+          fi
+          if ! [[ "$LOAD_STEP_DELAY_SECS" =~ ^[0-9]+$ && "$LOAD_SEED" =~ ^[0-9]+$ ]]; then
+            echo "::error::step_delay_secs and seed must be whole numbers"
+            exit 1
+          fi
+      - name: Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      # nix is part of the machine (installed from gitops/ansible); a hosted-runner nix installer needs root, which
+      # the runner user does not have. The profile path is checked because a non-login job shell does not source it.
+      - name: Locate nix
+        run: |
+          if command -v nix >/dev/null 2>&1; then
+            echo "nix already on PATH: $(command -v nix)"
+            exit 0
+          fi
+          for d in /nix/var/nix/profiles/default/bin "${HOME}/.nix-profile/bin"; do
+            if [ -x "${d}/nix" ]; then
+              echo "found nix in ${d}; adding to PATH"
+              echo "${d}" >> "${GITHUB_PATH}"
+              exit 0
+            fi
+          done
+          echo "::error::nix is not installed on this runner. It is a prerequisite of the machine, not of the workflow."
+          exit 1
+      - name: Prepare the image
+        run: |
+          docker pull --platform linux/amd64 "$IMAGE"
+          docker tag "$IMAGE" "bloklid-anvil:load-test-${GITHUB_RUN_ID}"
+          {
+            echo "BLOKLI_TEST_USE_LOCAL_IMAGE=1"
+            echo "BLOKLI_TEST_IMAGE=bloklid-anvil:load-test-${GITHUB_RUN_ID}"
+            echo "BLOKLI_TEST_STACK_ID=load-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            echo "LOAD_RESULT_PATH=${RUNNER_TEMP}/load-result.json"
+          } >> "${GITHUB_ENV}"
+          digest="$(docker image inspect --format '{{ index .RepoDigests 0 }}' "$IMAGE" 2>/dev/null || echo "$IMAGE")"
+          {
+            echo "### Image"
+            echo "\`${digest}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+      - name: Run the load scenario
+        run: |
+          export LOAD_SPREAD_SECS="$(( LOAD_NODES * 6 / 5 ))"
+          export LOAD_READY_TIMEOUT_SECS=600
+          export BLOKLI_TEST_READINESS_TIMEOUT_SECS=900
+          if [ "$IMAGE_HAS_OVERRIDE" = "true" ]; then export BLOKLI_IMAGE_HAS_BLOCK_TIME_OVERRIDE=1; fi
+          if [ "$SCRAPE_METRICS" = "true" ]; then export LOAD_METRICS_URL=auto; fi
+          nix develop --command just load-test
+      - name: Summarise the result
+        if: ${{ !cancelled() }}
+        run: |
+          if [ ! -s "$LOAD_RESULT_PATH" ]; then
+            echo "No result file was written." >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          jq -r '
+            "### Result",
+            "| nodes | duration | node failures | node events (expected / received / missing) | observer events (expected / received / missing) |",
+            "|---|---|---|---|---|",
+            "| \(.params.nodes) | \(.duration_secs // 0 | floor) s | \(.node_failures) | \(.node_subscribers.events.totals.expected) / \(.node_subscribers.events.totals.received) / \(.node_subscribers.events.totals.missing) | \(.sessions.events.totals.expected) / \(.sessions.events.totals.received) / \(.sessions.events.totals.missing) |",
+            "",
+            "Submission to event on a sampled node, including block inclusion: p50 \((.node_subscribers.events.latency.p50_ms // 0) / 1000 | . * 10 | round / 10) s, p95 \((.node_subscribers.events.latency.p95_ms // 0) / 1000 | . * 10 | round / 10) s, p99 \((.node_subscribers.events.latency.p99_ms // 0) / 1000 | . * 10 | round / 10) s.",
+            (if .metrics then "",
+              "bloklid: delivery latency p95 \((.metrics.event_latency.p95_secs // 0) * 1000 | round) ms, connections peak \((.metrics.connections_peak // 0) | floor), event bus fill peak \(.metrics.event_bus_fill_ratio_peak // 0)."
+            else "", "Metrics were not scraped." end)
+          ' "$LOAD_RESULT_PATH" >> "${GITHUB_STEP_SUMMARY}"
+      - name: Upload the result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: load-result-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/load-result.json
+          if-no-files-found: warn
+          retention-days: 90
+      # The test stops its own stack; this covers a cancelled or crashed run, and removes the image tag. Scoped to
+      # this run's stack id because the machine is shared.
+      - name: Clean up
+        if: always()
+        run: |
+          if [ -n "${BLOKLI_TEST_STACK_ID:-}" ] && [ -d tests/integration ]; then
+            (
+              cd tests/integration
+              STACK_ID="$BLOKLI_TEST_STACK_ID" BLOKLID_IMAGE="$BLOKLI_TEST_IMAGE" \
+                docker compose -p "blokli-${BLOKLI_TEST_STACK_ID}" -f docker-compose.yml down -v --remove-orphans || true
+            )
+          fi
+          docker rmi "bloklid-anvil:load-test-${GITHUB_RUN_ID}" || true
+          rm -f "$LOAD_RESULT_PATH"
