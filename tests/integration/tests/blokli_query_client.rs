@@ -2,7 +2,8 @@ use std::{str::FromStr, time::Duration};
 
 use anyhow::{Context, Result};
 use blokli_client::api::{
-    AccountSelector, BlokliQueryClient, ChannelFilter, ChannelSelector, SafeSelector, ServiceSelector,
+    AccountSelector, BlokliQueryClient, ChannelFilter, ChannelSelector, RedeemedStatsSelector, SafeSelector,
+    ServiceSelector,
     types::{ChannelStatus, Token, TransactionStatus},
 };
 use blokli_integration_tests::{
