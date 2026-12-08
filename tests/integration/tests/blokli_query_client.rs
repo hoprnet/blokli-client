@@ -2,8 +2,7 @@ use std::{str::FromStr, time::Duration};
 
 use anyhow::{Context, Result};
 use blokli_client::api::{
-    AccountSelector, BlokliQueryClient, ChannelFilter, ChannelSelector, RedeemedStatsSelector, SafeSelector,
-    ServiceSelector,
+    AccountSelector, BlokliQueryClient, ChannelFilter, ChannelSelector, SafeSelector, ServiceSelector,
     types::{ChannelStatus, Token, TransactionStatus},
 };
 use blokli_integration_tests::{
@@ -589,7 +588,7 @@ async fn count_and_query_channels(#[future(awt)] fixture: IntegrationFixture) ->
             let client = client.clone();
             let selector = open_selector.clone();
             async move {
-                let count = client.count_channels(selector).await?;
+                let count = client.query_channel_stats(selector).await?.count;
                 Ok(if count >= 1 { Some(count) } else { None })
             }
         },
@@ -661,7 +660,7 @@ async fn count_and_query_channels(#[future(awt)] fixture: IntegrationFixture) ->
             let client = client.clone();
             let selector = closed_selector.clone();
             async move {
-                let count = client.count_channels(selector).await?;
+                let count = client.query_channel_stats(selector).await?.count;
                 Ok(if count == 0 { Some(count) } else { None })
             }
         },
