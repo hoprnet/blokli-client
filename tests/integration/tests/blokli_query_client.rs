@@ -2,7 +2,8 @@ use std::{str::FromStr, time::Duration};
 
 use anyhow::{Context, Result};
 use blokli_client::api::{
-    AccountSelector, BlokliQueryClient, ChannelFilter, ChannelSelector, SafeSelector, ServiceSelector,
+    AccountSelector, BlokliQueryClient, ChannelFilter, ChannelSelector, RedeemedStatsSelector, SafeSelector,
+    ServiceSelector,
     types::{ChannelStatus, Token, TransactionStatus},
 };
 use blokli_integration_tests::{
@@ -10,9 +11,13 @@ use blokli_integration_tests::{
     constants::parsed_safe_balance,
     fixtures::{IntegrationFixture, integration_fixture as fixture, poll_until},
 };
-use hex::{FromHex, ToHex};
-use hopr_bindings::exports::alloy::primitives::{Address, U256};
+use hex::ToHex;
+use hopr_bindings::exports::alloy::primitives::Address;
 use hopr_types::{
+    chain::{
+        payload::{BasicPayloadGenerator, PayloadGenerator},
+        prelude::SignableTransaction,
+    },
     crypto::keypairs::Keypair,
     internal::{
         channels::generate_channel_id,
@@ -325,19 +330,178 @@ async fn query_safe_returns_indexed_owners(#[future(awt)] fixture: IntegrationFi
 #[rstest]
 #[test_log::test(tokio::test)]
 #[serial]
-/// verifies that the transaction count of a given account increases by one after submitting a transaction.
+async fn query_safe_redeemed_stats_after_ticket_redeem(#[future(awt)] fixture: IntegrationFixture) -> Result<()> {
+    let channel_amount: HoprBalance = "5 wei wxHOPR".parse().expect("failed to parse channel amount");
+    let ticket_amount: HoprBalance = "1 wei wxHOPR".parse().expect("failed to parse ticket amount");
+
+    let [src, dst] = fixture.sample_accounts::<2>();
+    let expected_id = generate_channel_id(&src.address, &dst.address);
+    let channel_selector = ChannelSelector {
+        filter: Some(ChannelFilter::ChannelId(expected_id.into())),
+        status: Some(ChannelStatus::Open),
+        ..Default::default()
+    };
+
+    let (src_safe, dst_safe) = tokio::try_join!(
+        fixture.deploy_safe_and_announce(src, parsed_safe_balance()),
+        fixture.deploy_safe_and_announce(dst, parsed_safe_balance()),
+    )?;
+
+    fixture.approve(src, channel_amount, &src_safe.module_address).await?;
+
+    fixture
+        .open_channel(src, dst, channel_amount, &src_safe.module_address, None)
+        .await?;
+
+    // Wait for the indexer to pick up the open channel
+    let selector = channel_selector.clone();
+    let client = fixture.client().clone();
+    let channels = poll_until(
+        "channel open indexed",
+        Duration::from_secs(30),
+        Duration::from_millis(500),
+        || {
+            let client = client.clone();
+            let selector = selector.clone();
+            async move {
+                let channels = client.query_channels(selector).await?;
+                Ok(if channels.channels.is_empty() {
+                    None
+                } else {
+                    Some(channels)
+                })
+            }
+        },
+    )
+    .await?;
+    let channel = channels
+        .channels
+        .first()
+        .context("opened channel not found after opening channel")?;
+
+    let ticket_index: u64 = channel.ticket_index.0.parse()?;
+    let channel_epoch = u32::try_from(channel.epoch).context("channel epoch is negative or invalid")?;
+
+    let dst_safe_address = Address::from_str(&dst_safe.address)?;
+    let initial_stats = fixture
+        .client()
+        .query_redeemed_stats(RedeemedStatsSelector::SafeAddress(dst_safe_address.into()))
+        .await?;
+
+    fixture
+        .redeem_ticket(
+            src,
+            dst,
+            ticket_amount,
+            &dst_safe.module_address,
+            ticket_index,
+            channel_epoch,
+        )
+        .await?;
+
+    // Wait for the indexer to pick up the redeemed ticket
+    let expected_count = initial_stats.redemption_count.0.parse::<u64>()? + 1;
+    let stats_selector = RedeemedStatsSelector::SafeAddress(dst_safe_address.into());
+    let client = fixture.client().clone();
+    let stats = poll_until(
+        "ticket redemption indexed",
+        Duration::from_secs(30),
+        Duration::from_millis(500),
+        || {
+            let client = client.clone();
+            async move {
+                let s = client.query_redeemed_stats(stats_selector).await?;
+                let count: u64 = s.redemption_count.0.parse().map_err(|e| {
+                    anyhow::anyhow!("failed to parse redemption_count '{}': {}", s.redemption_count.0, e)
+                })?;
+                Ok(if count >= expected_count { Some(s) } else { None })
+            }
+        },
+    )
+    .await?;
+
+    assert_eq!(expected_count, stats.redemption_count.0.parse::<u64>()?);
+    assert_eq!(
+        initial_stats.redeemed_amount.0.parse::<HoprBalance>()? + ticket_amount,
+        stats.redeemed_amount.0.parse::<HoprBalance>()?
+    );
+
+    // The sampled accounts remain available to later tests. Finalize instead of leaving this
+    // random channel pending, so a later sample cannot inherit its state.
+    fixture
+        .close_outgoing_channel(src, dst, &src_safe.module_address)
+        .await?;
+
+    Ok(())
+}
+
+#[rstest]
+#[test_log::test(tokio::test)]
+#[serial]
+async fn query_safe_redeemed_stats_unchanged_after_failed_ticket_redeem(
+    #[future(awt)] fixture: IntegrationFixture,
+) -> Result<()> {
+    let ticket_amount: HoprBalance = "1 wei wxHOPR".parse().expect("failed to parse ticket amount");
+
+    let [src, dst] = fixture.sample_accounts::<2>();
+    let (_, dst_safe) = tokio::try_join!(
+        fixture.deploy_safe_and_announce(src, parsed_safe_balance()),
+        fixture.deploy_safe_and_announce(dst, parsed_safe_balance()),
+    )?;
+
+    let dst_safe_address = Address::from_str(&dst_safe.address)?;
+    let initial_stats = fixture
+        .client()
+        .query_redeemed_stats(RedeemedStatsSelector::SafeAddress(dst_safe_address.into()))
+        .await?;
+
+    // Epoch zero is never a valid channel epoch. This keeps the transaction rejected even if
+    // another test happened to open a channel for this randomly sampled pair.
+    fixture
+        .redeem_ticket(src, dst, ticket_amount, &dst_safe.module_address, 0, 0)
+        .await?;
+
+    // Blokli does not record failed redemptions: the stats must stay untouched. Give the indexer
+    // time to process the block holding the failed transaction before asserting.
+    sleep(Duration::from_secs(5)).await;
+
+    let stats = fixture
+        .client()
+        .query_redeemed_stats(RedeemedStatsSelector::SafeAddress(dst_safe_address.into()))
+        .await?;
+
+    assert_eq!(
+        initial_stats.redemption_count.0.parse::<u64>()?,
+        stats.redemption_count.0.parse::<u64>()?
+    );
+    assert_eq!(
+        initial_stats.redeemed_amount.0.parse::<HoprBalance>()?,
+        stats.redeemed_amount.0.parse::<HoprBalance>()?
+    );
+    assert_eq!(
+        initial_stats.rejection_count.0.parse::<u64>()?,
+        stats.rejection_count.0.parse::<u64>()?
+    );
+    assert_eq!(
+        initial_stats.rejected_amount.0.parse::<HoprBalance>()?,
+        stats.rejected_amount.0.parse::<HoprBalance>()?
+    );
+
+    Ok(())
+}
+
+#[rstest]
+#[test_log::test(tokio::test)]
+#[serial]
+/// Verifies that the transaction count of a given account increases by one after submitting an allowed transaction.
 async fn query_transaction_count(#[future(awt)] fixture: IntegrationFixture) -> Result<()> {
     let [sender, recipient] = fixture.sample_accounts::<2>();
-    let tx_value = U256::from(1_000_000u64);
     let nonce = fixture.rpc().transaction_count(&sender.address).await?;
-
-    let signed_bytes = Vec::from_hex(
-        fixture
-            .build_raw_tx(tx_value, sender, recipient, nonce)
-            .await?
-            .trim_start_matches("0x"),
-    )
-    .expect("failed to decode raw tx");
+    let payload_generator = BasicPayloadGenerator::new(sender.address, *fixture.contract_addresses());
+    let payload = payload_generator.approve(recipient.address, "0 wei wxHOPR".parse::<HoprBalance>()?)?;
+    let signed_bytes = payload
+        .sign_and_encode_to_eip2718(nonce, fixture.rpc().chain_id().await?, None, &sender.keypair)
+        .await?;
 
     let before_count = fixture
         .client()
