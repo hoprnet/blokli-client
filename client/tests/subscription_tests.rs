@@ -1,17 +1,17 @@
 use std::{net::IpAddr, time::Duration};
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use blokli_client::{
     BlokliClient, BlokliClientConfig, BlokliDnsOverride,
     api::{
-        BlokliSubscriptionClient, BlokliTransactionClient, ServiceSelector,
+        BlokliSubscriptionClient, BlokliTransactionClient, ServiceSelector, TransactionTrackingOutcome,
         types::{ChannelStatus, ReadinessState, ServiceTypeUpdateKind, ServiceUpdateKind, TransactionStatus},
     },
 };
 use futures::StreamExt;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
 };
 use url::Url;
 
@@ -34,7 +34,7 @@ impl ReadinessEvent {
     fn format_event(&self) -> String {
         let payload = serde_json::json!({
             "data": {
-                "health": match self.0 {
+                "s0": match self.0 {
                     ReadinessState::Ready => "READY",
                     ReadinessState::NotReady => "NOT_READY",
                     other => panic!("tests never emit {other:?}"),
@@ -49,7 +49,7 @@ impl TicketParams {
     fn format_event(&self) -> String {
         let payload = serde_json::json!({
             "data": {
-                "ticketParametersUpdated": {
+                "s0": {
                     "minTicketWinningProbability": self.min_ticket_winning_probability,
                     "ticketPrice": self.ticket_price,
                 }
@@ -57,6 +57,34 @@ impl TicketParams {
         });
         format!("event: next\ndata: {payload}\n\n")
     }
+}
+
+#[tokio::test]
+async fn track_transaction_timeout_preserves_tracking_id() -> Result<()> {
+    let tx_id = "018f3f6a-9521-7c5d-8ed6-4a789f936f31";
+    let (base_url, server) = spawn_pending_transaction_server(tx_id).await?;
+    let client = BlokliClient::new(
+        base_url,
+        BlokliClientConfig {
+            subscription_read_timeout: None,
+            subscription_stream_restart_delay: None,
+            ..BlokliClientConfig::default()
+        },
+    );
+
+    let outcome = client
+        .track_transaction(tx_id.to_owned(), Duration::from_millis(100))
+        .await?;
+
+    assert_eq!(
+        outcome,
+        TransactionTrackingOutcome::StatusUnknown {
+            tx_id: tx_id.to_owned()
+        }
+    );
+
+    server.await??;
+    Ok(())
 }
 
 #[tokio::test]
@@ -89,6 +117,7 @@ async fn subscribe_ticket_params_recreates_stream_without_loss_or_duplication() 
             subscription_read_timeout: Some(Duration::from_secs(2)),
             subscription_tcp_keepalive: Duration::from_secs(15),
             subscription_stream_restart_delay: Some(Duration::from_millis(100)),
+            subscription_stall_threshold: None,
         },
     );
 
@@ -136,6 +165,7 @@ async fn subscribe_ticket_params_stays_open_beyond_non_streaming_timeout() -> Re
             subscription_read_timeout: Some(Duration::from_secs(2)),
             subscription_tcp_keepalive: Duration::from_secs(15),
             subscription_stream_restart_delay: Some(Duration::from_millis(100)),
+            subscription_stall_threshold: None,
         },
     );
 
@@ -170,6 +200,7 @@ async fn subscribe_ticket_params_reconnects_after_read_timeout() -> Result<()> {
             subscription_read_timeout: Some(Duration::from_millis(100)),
             subscription_tcp_keepalive: Duration::from_secs(15),
             subscription_stream_restart_delay: Some(Duration::from_millis(100)),
+            subscription_stall_threshold: None,
         },
     );
 
@@ -201,6 +232,7 @@ async fn subscribe_health_streams_state_updates() -> Result<()> {
         let body = events.iter().map(ReadinessEvent::format_event).collect::<String>();
         let response = format_sse_response(&body);
         let (mut conn, _) = listener.accept().await?;
+        read_http_request(&mut conn).await?;
         conn.write_all(response.as_bytes()).await?;
         conn.shutdown().await?;
         Ok::<_, anyhow::Error>(())
@@ -249,6 +281,7 @@ async fn subscribe_ticket_params_uses_dns_override() -> Result<()> {
             subscription_read_timeout: Some(Duration::from_secs(2)),
             subscription_tcp_keepalive: Duration::from_secs(15),
             subscription_stream_restart_delay: Some(Duration::from_millis(100)),
+            subscription_stall_threshold: None,
         },
     );
 
@@ -282,6 +315,7 @@ async fn subscribe_graph_forwards_closed_channel_entries() -> Result<()> {
             subscription_read_timeout: Some(Duration::from_secs(2)),
             subscription_tcp_keepalive: Duration::from_secs(15),
             subscription_stream_restart_delay: Some(Duration::from_millis(100)),
+            subscription_stall_threshold: None,
         },
     );
 
@@ -303,7 +337,7 @@ async fn subscribe_graph_forwards_closed_channel_entries() -> Result<()> {
 #[tokio::test]
 async fn subscribe_curvy_pending_notes_preserves_sdk_scanning_fields() -> Result<()> {
     let body = format_curvy_event(
-        "curvyPendingNote",
+        "s0",
         serde_json::json!({
             "noteId": "0x000000000000000000000000000000000000000000000000000000000000002a",
             "ephemeralKey": ["11", "12"],
@@ -374,10 +408,13 @@ async fn track_transaction_waits_through_an_unknown_status() -> Result<()> {
     let (base_url, server) = spawn_single_streaming_server(body).await?;
     let client = BlokliClient::new(base_url, BlokliClientConfig::default());
 
-    let transaction = client
+    let outcome = client
         .track_transaction("tx-1".to_string(), Duration::from_secs(2))
         .await?;
 
+    let TransactionTrackingOutcome::Confirmed(transaction) = outcome else {
+        panic!("expected a confirmed transaction, got {outcome:?}");
+    };
     assert_eq!(transaction.status, TransactionStatus::Confirmed);
 
     server.await??;
@@ -440,7 +477,7 @@ async fn subscribe_services_forwards_a_deregistration_without_an_entry() -> Resu
 #[tokio::test]
 async fn subscribe_curvy_committed_notes_preserves_correlation_fields() -> Result<()> {
     let body = format_curvy_event(
-        "curvyCommittedNote",
+        "s0",
         serde_json::json!({
             "noteId": "0x000000000000000000000000000000000000000000000000000000000000002a",
             "batchIndex": "0x0000000000000000000000000000000000000000000000000000000000000009",
@@ -481,7 +518,7 @@ async fn subscribe_curvy_committed_notes_preserves_correlation_fields() -> Resul
 async fn subscribe_service_types_forwards_a_registry_wide_change() -> Result<()> {
     let payload = serde_json::json!({
         "data": {
-            "serviceTypeUpdated": {
+            "s0": {
                 "kind": "REGISTRY_POINTER_CHANGED",
                 "serviceType": null,
                 "config": null,
@@ -519,7 +556,7 @@ async fn subscribe_service_types_forwards_a_registry_wide_change() -> Result<()>
 async fn subscribe_service_registry_config_forwards_complete_state() -> Result<()> {
     let payload = serde_json::json!({
         "data": {
-            "serviceRegistryConfigUpdated": {
+            "s0": {
                 "typeRegistrationFee": "1 wxHOPR",
                 "nodeSafeRegistry": "0x5555555555555555555555555555555555555555",
             },
@@ -540,10 +577,37 @@ async fn subscribe_service_registry_config_forwards_complete_state() -> Result<(
     Ok(())
 }
 
+#[tokio::test]
+async fn subscribe_safe_hopr_approval_forwards_the_allowance() -> Result<()> {
+    let payload = serde_json::json!({
+        "data": {
+            "s0": {
+                "owner": "0x3333333333333333333333333333333333333333",
+                "spender": "0x7777777777777777777777777777777777777777",
+                "allowance": "62.5 wxHOPR",
+            },
+        },
+    });
+    let (base_url, server) = spawn_single_streaming_server(format!("event: next\ndata: {payload}\n\n")).await?;
+    let client = BlokliClient::new(base_url, BlokliClientConfig::default());
+
+    let mut stream = client.subscribe_safe_hopr_approval([0x33; 20])?;
+    let approval = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("subscription ended before delivering the allowance"))??;
+
+    assert_eq!(approval.owner, "0x3333333333333333333333333333333333333333");
+    assert_eq!(approval.spender, "0x7777777777777777777777777777777777777777");
+    assert_eq!(approval.allowance.0, "62.5 wxHOPR");
+
+    server.await??;
+    Ok(())
+}
+
 fn format_service_event(kind: &str, entry: Option<serde_json::Value>) -> String {
     let payload = serde_json::json!({
         "data": {
-            "serviceUpdated": {
+            "s0": {
                 "kind": kind,
                 "serviceType": "gvpn:exit",
                 "node": "0x1111111111111111111111111111111111111111",
@@ -557,7 +621,7 @@ fn format_service_event(kind: &str, entry: Option<serde_json::Value>) -> String 
 fn format_transaction_event(status: &str) -> String {
     let payload = serde_json::json!({
         "data": {
-            "transactionUpdated": {
+            "s0": {
                 "id": "tx-1",
                 "status": status,
                 "submittedAt": "2026-10-07T00:00:00Z",
@@ -582,6 +646,7 @@ async fn spawn_reconnecting_server(
 
         for response in responses {
             let (mut conn, _) = listener.accept().await?;
+            read_http_request(&mut conn).await?;
             conn.write_all(response.as_bytes()).await?;
             conn.shutdown().await?;
         }
@@ -604,7 +669,7 @@ async fn spawn_dns_override_streaming_server(
     let server = tokio::spawn(async move {
         let body = format_ticket_params_events(&events);
         let (mut conn, _) = listener.accept().await?;
-        let request = read_http_request_head(&mut conn).await?;
+        let request = read_http_request(&mut conn).await?;
         conn.write_all(format_sse_response(&body).as_bytes()).await?;
         conn.shutdown().await?;
         Ok(request)
@@ -613,21 +678,32 @@ async fn spawn_dns_override_streaming_server(
     Ok((base_url, server))
 }
 
-async fn read_http_request_head(conn: &mut tokio::net::TcpStream) -> Result<String> {
+/// Consume the complete POST before replying so closing the socket cannot discard unread request bytes.
+async fn read_http_request(conn: &mut TcpStream) -> Result<String> {
     let mut buf = Vec::new();
-    loop {
-        let mut chunk = [0_u8; 1024];
+    let mut chunk = [0_u8; 4096];
+    let head_end = loop {
         let n = conn.read(&mut chunk).await?;
-        if n == 0 {
-            break;
-        }
+        ensure!(n > 0, "connection closed before the request head ended");
         buf.extend_from_slice(&chunk[..n]);
-        if buf.windows(4).any(|window| window == b"\r\n\r\n") {
-            break;
+        if let Some(position) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
+            break position + 4;
         }
+    };
+    let head = String::from_utf8_lossy(&buf[..head_end]).to_ascii_lowercase();
+    let body_len = head
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length:"))
+        .map(|value| value.trim().parse::<usize>())
+        .transpose()?
+        .unwrap_or(0);
+    while buf.len() < head_end + body_len {
+        let n = conn.read(&mut chunk).await?;
+        ensure!(n > 0, "connection closed before the request body ended");
+        buf.extend_from_slice(&chunk[..n]);
     }
 
-    Ok(String::from_utf8_lossy(&buf).to_ascii_lowercase())
+    Ok(head)
 }
 
 async fn spawn_delayed_streaming_server(
@@ -648,6 +724,7 @@ async fn spawn_delayed_streaming_server(
         .to_string();
         let body = format_ticket_params_events(&events);
         let (mut conn, _) = listener.accept().await?;
+        read_http_request(&mut conn).await?;
         conn.write_all(response_headers.as_bytes()).await?;
         tokio::time::sleep(initial_delay).await;
         conn.write_all(body.as_bytes()).await?;
@@ -675,11 +752,13 @@ async fn spawn_timed_out_then_reconnecting_server(
         .to_string();
 
         let (mut first_conn, _) = listener.accept().await?;
+        read_http_request(&mut first_conn).await?;
         first_conn.write_all(response_headers.as_bytes()).await?;
         tokio::time::sleep(Duration::from_millis(300)).await;
         first_conn.shutdown().await?;
 
         let (mut second_conn, _) = listener.accept().await?;
+        read_http_request(&mut second_conn).await?;
         let body = format_ticket_params_events(&[event]);
         second_conn
             .write_all(format!("{response_headers}{body}").as_bytes())
@@ -698,7 +777,42 @@ async fn spawn_single_streaming_server(body: String) -> Result<(Url, tokio::task
 
     let server = tokio::spawn(async move {
         let (mut conn, _) = listener.accept().await?;
+        read_http_request(&mut conn).await?;
         conn.write_all(format_sse_response(&body).as_bytes()).await?;
+        conn.shutdown().await?;
+        Ok(())
+    });
+
+    Ok((base_url, server))
+}
+
+async fn spawn_pending_transaction_server(tx_id: &str) -> Result<(Url, tokio::task::JoinHandle<Result<()>>)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = Url::parse(&format!("http://{}", listener.local_addr()?))?;
+    let payload = serde_json::json!({
+        "data": {
+            "transactionUpdated": {
+                "id": tx_id,
+                "status": "SUBMITTED",
+                "submittedAt": "2026-09-01T07:07:03Z",
+                "transactionHash": "0x0101010101010101010101010101010101010101010101010101010101010101",
+                "safeExecution": null,
+            },
+        },
+    });
+
+    let server = tokio::spawn(async move {
+        let response_headers = concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "content-type: text/event-stream\r\n",
+            "cache-control: no-cache\r\n",
+            "connection: close\r\n",
+            "\r\n",
+        );
+        let body = format!("event: next\ndata: {payload}\n\n");
+        let (mut conn, _) = listener.accept().await?;
+        conn.write_all(format!("{response_headers}{body}").as_bytes()).await?;
+        tokio::time::sleep(Duration::from_millis(250)).await;
         conn.shutdown().await?;
         Ok(())
     });
@@ -709,7 +823,8 @@ async fn spawn_single_streaming_server(body: String) -> Result<(Url, tokio::task
 fn format_graph_event(channel_id: &str, status: &str) -> String {
     let payload = serde_json::json!({
         "data": {
-            "openedChannelGraphUpdated": {
+            "s0": {
+                "cursor": null,
                 "channel": {
                     "balance": "0 wxHOPR",
                     "closureTime": null,
@@ -741,10 +856,10 @@ fn format_graph_event(channel_id: &str, status: &str) -> String {
 }
 
 #[cfg(feature = "curvy")]
-fn format_curvy_event(field: &str, note: serde_json::Value) -> String {
+fn format_curvy_event(alias: &str, note: serde_json::Value) -> String {
     let payload = serde_json::json!({
         "data": {
-            (field): note,
+            (alias): note,
         },
     });
     format!("event: next\ndata: {payload}\n\n")

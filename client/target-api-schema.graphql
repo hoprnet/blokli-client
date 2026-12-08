@@ -162,6 +162,46 @@ type Channel {
 }
 
 """
+Exclusive resume cursor for the `openedChannelGraphUpdated` subscription.
+
+Pass the `cursor` of the last entry received to get every channel change after it.
+"""
+input ChannelStateCursor {
+	"""
+	Block number containing the log.
+	"""
+	block: UInt64!
+	"""
+	Zero-based transaction index inside the block.
+	"""
+	transactionIndex: UInt64!
+	"""
+	Zero-based log index inside the transaction receipt.
+	"""
+	logIndex: UInt64!
+}
+
+"""
+Position of a channel state change in the indexed chain: the log that produced it.
+
+Positions are ordered by block, then transaction index, then log index.
+"""
+type ChannelStatePosition {
+	"""
+	Block number containing the log.
+	"""
+	block: UInt64!
+	"""
+	Zero-based transaction index inside the block.
+	"""
+	transactionIndex: UInt64!
+	"""
+	Zero-based log index inside the transaction receipt.
+	"""
+	logIndex: UInt64!
+}
+
+"""
 Aggregated channel statistics: count and total balance
 """
 type ChannelStats {
@@ -1050,7 +1090,8 @@ directions (A→B and B→A), these are emitted as separate entries.
 **Structure:**
 - Each entry contains exactly one channel with its source and destination accounts
 - If multiple channels exist between the same account pair, each is emitted as a separate entry
-- The channel is always open (closed channels are not included)
+- The initial snapshot holds only open and pending-to-close channels; later updates and a resumed subscription
+also carry closed channels
 
 **Usage in subscriptions:**
 The `openedChannelGraphUpdated` subscription streams these entries one at a time.
@@ -1070,6 +1111,13 @@ type OpenedChannelsGraphEntry {
 	Destination account (recipient end of the directed edge)
 	"""
 	destination: Account!
+	"""
+	Where to resume the subscription after this entry: pass it as `after` when reconnecting.
+	
+	Set on every live update and on every resumed entry. In the initial snapshot only the last entry has it, so
+	that a client cut off in the middle of the snapshot starts over instead of skipping channels.
+	"""
+	cursor: ChannelStatePosition
 }
 
 """
@@ -2250,16 +2298,12 @@ Root subscription type providing real-time updates via Server-Sent Events (SSE)
 """
 type SubscriptionRoot {
 	"""
-	Subscribe to a Safe's wxHOPR allowance to the configured Channels contract.
-
-	Registers event receivers before reading the current allowance through RPC, then emits
-	that snapshot followed by matching committed Approval updates from the configured token.
-	Buffered updates may overlap with or predate the snapshot because RPC state can be ahead
-	of finalized indexing. Every value is an absolute allowance; re-read safeHoprAllowance
-	before submitting a transaction rather than treating an event as authoritative current state.
-
-	RPC failure is reported as an error. Lag reports SUBSCRIPTION_LAGGED and ends the stream;
-	reorganization or channel closure also ends it. Reconnect to receive a fresh snapshot.
+	Subscribe to the wxHOPR allowance an indexed Safe grants to the Channels contract.
+	
+	Emits the current allowance read from the chain, then each new value from the Safe's Approval logs (an
+	explicit approve, or a Channels transferFrom that spends it). The chain read can be ahead of the indexer, so
+	an older value may follow it briefly. A Safe that is not indexed is rejected with NOT_FOUND. Lag reports
+	SUBSCRIPTION_LAGGED and ends the stream; a reorganization or shutdown also ends it.
 	"""
 	safeHoprApproval(
 		"""
@@ -2383,8 +2427,19 @@ type SubscriptionRoot {
 
 	**Note:** This is a directed graph. Bidirectional communication requires
 	channels in both directions, each emitted as a separate entry.
+	
+	**Resuming:**
+	Entries carry a `cursor` (every live update, and the last snapshot entry). A client that reconnects passes
+	the last cursor it received as `after`. Instead of the snapshot, it then receives the latest state of every
+	channel that changed after that cursor, closed channels included and oldest change first, followed by live
+	updates. No change is lost while the client was disconnected.
 	"""
-	openedChannelGraphUpdated: OpenedChannelsGraphEntry!
+	openedChannelGraphUpdated(
+		"""
+		Cursor of the last entry received; resumes with every channel change after it
+		"""
+		after: ChannelStateCursor
+	): OpenedChannelsGraphEntry!
 	"""
 	Subscribe to real-time updates of account information
 
@@ -2603,6 +2658,10 @@ type Transaction {
 	Internal Safe execution result (null for non-Safe transactions or before confirmation)
 	"""
 	safeExecution: SafeExecution
+	"""
+	Why the transaction was not mined (null unless the transaction timed out)
+	"""
+	diagnosis: TransactionDiagnosis
 }
 
 """
@@ -2627,6 +2686,46 @@ type TransactionCount {
 Result type for transaction count queries
 """
 union TransactionCountResult = TransactionCount | InvalidAddressError | QueryFailedError
+
+"""
+Explanation of a transaction that timed out unmined
+"""
+type TransactionDiagnosis {
+	"""
+	Why the transaction was not mined
+	"""
+	reason: UnminedReason!
+	"""
+	Fees the transaction was signed with
+	"""
+	signedFees: TransactionFees
+	"""
+	Fees a transaction should currently be signed with, when the fee estimate was available
+	"""
+	recommendedFees: TransactionFees
+	"""
+	Lowest fees at which a replacement would be accepted, when the fee estimate was available
+	"""
+	minReplacementFees: TransactionFees
+	"""
+	Seconds to wait before checking or retrying
+	"""
+	retryAfterSeconds: Int!
+}
+
+"""
+EIP-1559 fees in wei
+"""
+type TransactionFees {
+	"""
+	`maxFeePerGas` in wei
+	"""
+	maxFeePerGas: String!
+	"""
+	`maxPriorityFeePerGas` in wei
+	"""
+	maxPriorityFeePerGas: String!
+}
 
 """
 Input for transaction submission
@@ -2680,6 +2779,36 @@ enum TransactionStatus {
 scalar UInt256
 
 scalar UInt64
+
+"""
+Why a submitted transaction was not mined before it timed out
+"""
+enum UnminedReason {
+	"""
+	The node holds the transaction, but it was signed below the current recommended fee
+	"""
+	UNDERPRICED
+	"""
+	The node holds the transaction and it waits behind earlier pending transactions of the signer
+	"""
+	QUEUED
+	"""
+	An earlier nonce of the signer is neither mined nor pending
+	"""
+	NONCE_GAP
+	"""
+	The node no longer knows the transaction and its nonce is still unused
+	"""
+	DROPPED
+	"""
+	The node no longer knows the transaction and its nonce was consumed by another one
+	"""
+	REPLACED
+	"""
+	The reason could not be established
+	"""
+	UNKNOWN
+}
 
 """
 Marks an element of a GraphQL schema as no longer supported.

@@ -141,8 +141,8 @@ pub struct SafeHoprApprovalVariables {
 
 /// Absolute wxHOPR allowance that a Safe grants to the configured Channels contract.
 ///
-/// Emitted by the `safeHoprApproval` subscription: first as a snapshot of the current allowance,
-/// then once per matching `Approval` event of the configured wxHOPR token.
+/// Emitted by the `safeHoprApproval` subscription: first the current allowance read from the chain,
+/// then each new value from the Safe's `Approval` events of the configured wxHOPR token.
 #[derive(cynic::QueryFragment, Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SafeHoprApproval {

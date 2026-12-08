@@ -8,7 +8,7 @@ use blokli_client::{
     BlokliClient,
     api::{
         AccountSelector, BlokliTransactionClient, ChainAddress, ChannelFilter, ChannelSelector, RedeemedStatsSelector,
-        ServiceSelector, ServiceTypeId,
+        ServiceSelector, ServiceTypeId, TransactionTrackingOutcome,
         types::{Account, ChannelStatus},
     },
 };
@@ -19,6 +19,7 @@ use hopr_types::{
     primitive::prelude::{Address, ToHex},
 };
 use queries::QueryTarget;
+use serde_norway::to_string;
 use tokio::io::AsyncReadExt;
 use tracing_subscriber::{EnvFilter, fmt};
 
@@ -51,7 +52,7 @@ impl Formats {
     pub fn serialize<T: serde::Serialize>(&self, value: T) -> anyhow::Result<String> {
         match self {
             Formats::Json => Ok(serde_json::to_string_pretty(&value)?),
-            Formats::Yaml => Ok(serde_yaml::to_string(&value)?),
+            Formats::Yaml => Ok(to_string(&value)?),
             Formats::Table => table::serialize(value),
         }
     }
@@ -454,11 +455,18 @@ async fn main() -> anyhow::Result<()> {
                 });
                 pin_mut!(track_tx_fut);
 
-                if let Either::Right((transaction, _)) = futures::future::try_select(exit_fut, track_tx_fut)
+                if let Either::Right((outcome, _)) = futures::future::try_select(exit_fut, track_tx_fut)
                     .map_err(either_err)
                     .await?
                 {
-                    println!("{}", cli.format.serialize(transaction)?)
+                    match outcome {
+                        TransactionTrackingOutcome::Confirmed(transaction) => {
+                            println!("{}", cli.format.serialize(transaction)?)
+                        }
+                        TransactionTrackingOutcome::StatusUnknown { tx_id } => {
+                            eprintln!("transaction status is unknown; resume tracking id {tx_id}")
+                        }
+                    }
                 }
             } else {
                 let tx_fut = blokli_client.submit_transaction(&payload);
