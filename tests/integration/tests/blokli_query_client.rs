@@ -438,7 +438,7 @@ async fn query_safe_redeemed_stats_after_ticket_redeem(#[future(awt)] fixture: I
 #[rstest]
 #[test_log::test(tokio::test)]
 #[serial]
-async fn query_safe_redeemed_stats_after_failed_ticket_redeem(
+async fn query_safe_redeemed_stats_unchanged_after_failed_ticket_redeem(
     #[future(awt)] fixture: IntegrationFixture,
 ) -> Result<()> {
     let ticket_amount: HoprBalance = "1 wei wxHOPR".parse().expect("failed to parse ticket amount");
@@ -461,26 +461,14 @@ async fn query_safe_redeemed_stats_after_failed_ticket_redeem(
         .redeem_ticket(src, dst, ticket_amount, &dst_safe.module_address, 0, 0)
         .await?;
 
-    let expected_count = initial_stats.rejection_count.0.parse::<u64>()? + 1;
-    let stats_selector = RedeemedStatsSelector::SafeAddress(dst_safe_address.into());
-    let client = fixture.client().clone();
-    let stats = poll_until(
-        "ticket rejection indexed",
-        Duration::from_secs(30),
-        Duration::from_millis(500),
-        || {
-            let client = client.clone();
-            async move {
-                let s = client.query_redeemed_stats(stats_selector).await?;
-                let count: u64 =
-                    s.rejection_count.0.parse().map_err(|e| {
-                        anyhow::anyhow!("failed to parse rejection_count '{}': {}", s.rejection_count.0, e)
-                    })?;
-                Ok(if count >= expected_count { Some(s) } else { None })
-            }
-        },
-    )
-    .await?;
+    // Blokli does not record failed redemptions: the stats must stay untouched. Give the indexer
+    // time to process the block holding the failed transaction before asserting.
+    sleep(Duration::from_secs(5)).await;
+
+    let stats = fixture
+        .client()
+        .query_redeemed_stats(RedeemedStatsSelector::SafeAddress(dst_safe_address.into()))
+        .await?;
 
     assert_eq!(
         initial_stats.redemption_count.0.parse::<u64>()?,
@@ -490,9 +478,12 @@ async fn query_safe_redeemed_stats_after_failed_ticket_redeem(
         initial_stats.redeemed_amount.0.parse::<HoprBalance>()?,
         stats.redeemed_amount.0.parse::<HoprBalance>()?
     );
-    assert_eq!(expected_count, stats.rejection_count.0.parse::<u64>()?);
     assert_eq!(
-        initial_stats.rejected_amount.0.parse::<HoprBalance>()? + ticket_amount,
+        initial_stats.rejection_count.0.parse::<u64>()?,
+        stats.rejection_count.0.parse::<u64>()?
+    );
+    assert_eq!(
+        initial_stats.rejected_amount.0.parse::<HoprBalance>()?,
         stats.rejected_amount.0.parse::<HoprBalance>()?
     );
 
