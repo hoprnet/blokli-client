@@ -27,6 +27,9 @@ impl DockerEnvironment {
     }
 
     pub fn ensure_image_available(&self) -> Result<()> {
+        if self.config.use_local_image {
+            return self.use_local_image();
+        }
         if let Some(remote) = &self.config.remote_image {
             return self.pull_remote_image(remote);
         }
@@ -37,6 +40,21 @@ impl DockerEnvironment {
             "No usable local bloklid Docker image found at {} and BLOKLI_TEST_REMOTE_IMAGE is not set",
             self.config.project_root.join("result").display()
         );
+    }
+
+    /// Uses the image tag that already exists locally, without loading `result` or pulling.
+    fn use_local_image(&self) -> Result<()> {
+        let mut cmd = Command::new("docker");
+        cmd.args(["image", "inspect", "--format", "{{.Id}}"])
+            .arg(&self.config.bloklid_image);
+        capture_command(cmd, "docker image inspect bloklid image").with_context(|| {
+            format!(
+                "BLOKLI_TEST_USE_LOCAL_IMAGE is set but image {} does not exist locally",
+                self.config.bloklid_image
+            )
+        })?;
+        info!(image = %self.config.bloklid_image, "using the local bloklid Docker image");
+        Ok(())
     }
 
     fn try_load_local_image(&self) -> Result<bool> {
@@ -161,6 +179,13 @@ impl DockerEnvironment {
         cmd.current_dir(&self.config.integration_dir);
         cmd.env("STACK_ID", &self.config.stack_id);
         cmd.env("BLOKLID_IMAGE", &self.config.bloklid_image);
+        cmd.env("ANVIL_ACCOUNTS", self.config.anvil_accounts.to_string());
+        cmd.env("ANVIL_BALANCE", self.config.anvil_balance.to_string());
+        cmd.env("ANVIL_BLOCK_TIME", &self.config.anvil_block_time);
+        match self.config.expected_block_time_ms {
+            Some(millis) => cmd.env("BLOKLI_EXPECTED_BLOCK_TIME_MS", millis.to_string()),
+            None => cmd.env_remove("BLOKLI_EXPECTED_BLOCK_TIME_MS"),
+        };
         cmd.env(
             "ANVIL_PORT",
             self.config
