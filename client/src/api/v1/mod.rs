@@ -1038,3 +1038,130 @@ pub trait BlokliTransactionClient {
     /// tracking id to resume tracking or query its current status instead of submitting a replacement transaction.
     async fn track_transaction(&self, tx_id: TxId, client_timeout: Duration) -> Result<TransactionTrackingOutcome>;
 }
+
+#[cfg(test)]
+mod tests {
+    use futures::{Stream, StreamExt, stream};
+
+    use super::{
+        AccountSelector, BlokliSubscriptionClient, ChainAddress, ChannelSelector, Result, ServiceSelector,
+        ServiceTypeId, TicketSelector, TxId, types,
+    };
+    use crate::health::SubscriptionStatus;
+
+    const SAFE: ChainAddress = [0x33; 20];
+
+    /// Implements only the required methods, so the `_with_health` variants use the trait defaults.
+    struct DefaultHealthClient;
+
+    impl BlokliSubscriptionClient for DefaultHealthClient {
+        fn subscribe_channels(&self, _: ChannelSelector) -> Result<impl Stream<Item = Result<types::Channel>> + Send> {
+            Ok(stream::empty())
+        }
+
+        fn subscribe_accounts(&self, _: AccountSelector) -> Result<impl Stream<Item = Result<types::Account>> + Send> {
+            Ok(stream::empty())
+        }
+
+        fn subscribe_graph(&self) -> Result<impl Stream<Item = Result<types::OpenedChannelsGraphEntry>> + Send> {
+            Ok(stream::empty())
+        }
+
+        fn subscribe_ticket_params(&self) -> Result<impl Stream<Item = Result<types::TicketParameters>> + Send> {
+            Ok(stream::empty())
+        }
+
+        fn subscribe_health(&self) -> Result<impl Stream<Item = Result<types::ReadinessState>> + Send> {
+            Ok(stream::empty())
+        }
+
+        fn subscribe_safe_deployments(&self) -> Result<impl Stream<Item = Result<types::Safe>> + Send> {
+            Ok(stream::empty())
+        }
+
+        fn subscribe_services(
+            &self,
+            _: ServiceSelector,
+        ) -> Result<impl Stream<Item = Result<types::ServiceUpdate>> + Send> {
+            Ok(stream::empty())
+        }
+
+        fn subscribe_service_types(
+            &self,
+            _: Option<ServiceTypeId>,
+        ) -> Result<impl Stream<Item = Result<types::ServiceTypeUpdate>> + Send> {
+            Ok(stream::empty())
+        }
+
+        fn subscribe_service_registry_config(
+            &self,
+        ) -> Result<impl Stream<Item = Result<types::ServiceRegistryConfig>> + Send + 'static> {
+            Ok(stream::empty())
+        }
+
+        fn subscribe_safe_hopr_approval(
+            &self,
+            safe_address: ChainAddress,
+        ) -> Result<impl Stream<Item = Result<types::SafeHoprApproval>> + Send + 'static> {
+            Ok(stream::iter([Ok(types::SafeHoprApproval {
+                owner: format!("0x{}", hex::encode(safe_address)),
+                spender: "0x7777777777777777777777777777777777777777".into(),
+                allowance: types::TokenValueString("62.5 wxHOPR".into()),
+            })]))
+        }
+
+        fn subscribe_track_transaction(
+            &self,
+            _: TxId,
+        ) -> Result<impl Stream<Item = Result<types::Transaction>> + Send> {
+            Ok(stream::empty())
+        }
+
+        fn subscribe_ticket_redeemed(
+            &self,
+            _: TicketSelector,
+        ) -> Result<impl Stream<Item = Result<types::RedeemTicketDetails>> + Send> {
+            Ok(stream::empty())
+        }
+
+        #[cfg(feature = "curvy")]
+        fn subscribe_curvy_pending_notes(
+            &self,
+            _: Option<u64>,
+        ) -> Result<impl Stream<Item = Result<types::CurvyPendingNote>> + Send> {
+            Ok(stream::empty())
+        }
+
+        #[cfg(feature = "curvy")]
+        fn subscribe_curvy_committed_notes(
+            &self,
+            _: Option<u64>,
+        ) -> Result<impl Stream<Item = Result<types::CurvyCommittedNote>> + Send> {
+            Ok(stream::empty())
+        }
+
+        #[cfg(feature = "curvy")]
+        fn subscribe_curvy_committed_nullifiers(
+            &self,
+            _: Option<u64>,
+        ) -> Result<impl Stream<Item = Result<types::CurvyCommittedNullifier>> + Send> {
+            Ok(stream::empty())
+        }
+    }
+
+    #[tokio::test]
+    async fn default_safe_hopr_approval_with_health_forwards_the_stream_untracked() -> anyhow::Result<()> {
+        let (mut stream, health) = DefaultHealthClient.subscribe_safe_hopr_approval_with_health(SAFE)?;
+
+        let approval = stream.next().await.expect("stream should deliver the approval")?;
+        assert_eq!(approval.owner, format!("0x{}", hex::encode(SAFE)));
+        assert_eq!(approval.allowance.0, "62.5 wxHOPR");
+        assert!(
+            stream.next().await.is_none(),
+            "stream should end after the stubbed approval"
+        );
+        assert_eq!(health.subscription().name(), "safe_hopr_approval");
+        assert_eq!(health.get().status, SubscriptionStatus::Untracked);
+        Ok(())
+    }
+}
