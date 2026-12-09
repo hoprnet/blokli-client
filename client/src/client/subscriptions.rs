@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use cynic::SubscriptionBuilder;
 use futures::{Stream, TryStreamExt};
+use hex::ToHex;
 
 use super::{BlokliClient, GraphQlQueries, ResumeQuery, subscription_hub::SubscriptionSpec};
 #[cfg(feature = "curvy")]
@@ -14,17 +15,17 @@ use crate::api::{
 };
 use crate::{
     api::{
-        AccountSelector, BlokliSubscriptionClient, ChannelSelector, Result, ServiceSelector, ServiceTypeId,
-        TicketSelector, TxId,
+        AccountSelector, BlokliSubscriptionClient, ChainAddress, ChannelSelector, Result, ServiceSelector,
+        ServiceTypeId, TicketSelector, TxId,
         internal::{
-            AccountVariables, ChannelsVariables, GraphVariables, ServiceTypeVariables, ServiceVariables,
-            SubscribeAccounts, SubscribeChannels, SubscribeGraph, SubscribeHealth, SubscribeSafeDeployment,
-            SubscribeServiceRegistryConfig, SubscribeServiceTypes, SubscribeServices, SubscribeTicketParams,
-            SubscribeTicketRedeemed, TicketRedeemedVariables,
+            AccountVariables, ChannelsVariables, GraphVariables, SafeHoprApprovalVariables, ServiceTypeVariables,
+            ServiceVariables, SubscribeAccounts, SubscribeChannels, SubscribeGraph, SubscribeHealth,
+            SubscribeSafeDeployment, SubscribeSafeHoprApproval, SubscribeServiceRegistryConfig, SubscribeServiceTypes,
+            SubscribeServices, SubscribeTicketParams, SubscribeTicketRedeemed, TicketRedeemedVariables,
         },
         types::{
             Account, Channel, ChannelStateCursor, OpenedChannelsGraphEntry, ReadinessState, RedeemTicketDetails, Safe,
-            ServiceRegistryConfig, ServiceTypeUpdate, ServiceUpdate, TicketParameters, Transaction,
+            SafeHoprApproval, ServiceRegistryConfig, ServiceTypeUpdate, ServiceUpdate, TicketParameters, Transaction,
         },
     },
     health::SubscriptionHealthHandle,
@@ -71,6 +72,15 @@ impl GraphQlQueries {
     /// `SubscribeSafeDeployment` subscription GraphQL query.
     pub fn subscribe_safe_deployments() -> cynic::StreamingOperation<SubscribeSafeDeployment, ()> {
         SubscribeSafeDeployment::build(())
+    }
+
+    /// `SubscribeSafeHoprApproval` subscription GraphQL query.
+    pub fn subscribe_safe_hopr_approval(
+        safe_address: &ChainAddress,
+    ) -> cynic::StreamingOperation<SubscribeSafeHoprApproval, SafeHoprApprovalVariables> {
+        SubscribeSafeHoprApproval::build(SafeHoprApprovalVariables {
+            address: safe_address.encode_hex(),
+        })
     }
 
     /// `SubscribeServices` subscription GraphQL query.
@@ -242,6 +252,28 @@ impl BlokliSubscriptionClient for BlokliClient {
             stream.try_filter_map(|item| futures::future::ok(Some(item.safe_deployed))),
             health,
         ))
+    }
+
+    fn subscribe_safe_hopr_approval(
+        &self,
+        safe_address: ChainAddress,
+    ) -> Result<impl Stream<Item = Result<SafeHoprApproval>> + Send + 'static> {
+        Ok(self.subscribe_safe_hopr_approval_with_health(safe_address)?.0)
+    }
+
+    #[tracing::instrument(level = "debug", skip_all, fields(safe_address = %hex::encode(safe_address)))]
+    fn subscribe_safe_hopr_approval_with_health(
+        &self,
+        safe_address: ChainAddress,
+    ) -> Result<(
+        impl Stream<Item = Result<SafeHoprApproval>> + Send + 'static,
+        SubscriptionHealthHandle,
+    )> {
+        let (stream, health) = self.build_subscription_stream(
+            GraphQlQueries::subscribe_safe_hopr_approval(&safe_address),
+            "safe_hopr_approval",
+        )?;
+        Ok((stream.map_ok(|item| item.safe_hopr_approval), health))
     }
 
     fn subscribe_services(
@@ -425,6 +457,26 @@ impl BlokliSubscriptionClient for BlokliClient {
             "curvy_committed_nullifiers",
         )?;
         Ok((stream.map_ok(|item| item.curvy_committed_nullifier), health))
+    }
+}
+
+#[cfg(test)]
+mod safe_hopr_approval_tests {
+    use serde_json::json;
+
+    use super::GraphQlQueries;
+
+    #[test]
+    fn safe_hopr_approval_subscription_serializes_the_safe_address() {
+        let operation = GraphQlQueries::subscribe_safe_hopr_approval(&[0xab; 20]);
+
+        let serialized = serde_json::to_value(operation).expect("subscription operation should serialize");
+
+        assert_eq!(serialized["variables"], json!({ "address": "ab".repeat(20) }));
+        let query = serialized["query"].as_str().expect("query should be a string");
+        for field in ["safeHoprApproval(address: $address)", "owner", "spender", "allowance"] {
+            assert!(query.contains(field), "query should select {field}: {query}");
+        }
     }
 }
 
