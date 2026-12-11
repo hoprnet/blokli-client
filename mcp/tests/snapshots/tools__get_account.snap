@@ -1,0 +1,10 @@
+---
+source: mcp/tests/tools.rs
+expression: structured(&result)
+---
+address: "0x1111111111111111111111111111111111111111"
+key_id: 1
+multi_addresses:
+  - /ip4/127.0.0.1/tcp/9091
+packet_key: "0x2121212121212121212121212121212121212121212121212121212121212121"
+safe_address: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

@@ -1,0 +1,9 @@
+---
+source: mcp/tests/tools.rs
+expression: value
+---
+safe_execution: ~
+status: confirmed
+submitted_at: "<submitted-at>"
+transaction_hash: "<transaction-hash>"
+tx_id: "<tx-id>"

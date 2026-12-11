@@ -1,0 +1,21 @@
+---
+source: mcp/tests/tools.rs
+expression: structured(&result)
+---
+chain:
+  chain_id: 100
+  expected_block_time: 5
+  finality: 3
+  head_block: 42
+  network: jura
+compatibility:
+  api_version: 0.38.3
+  features: []
+  supported_client_versions: "*"
+health: ok
+sample:
+  head_advanced: ~
+  head_after: ~
+  head_before: 42
+  seconds: 0
+version: 1.2.3

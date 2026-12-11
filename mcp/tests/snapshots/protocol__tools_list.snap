@@ -1,0 +1,342 @@
+---
+source: mcp/tests/protocol.rs
+expression: "tools.iter().map(canonical).collect::<Vec<_>>()"
+---
+- description: "Find one Blokli account by key id, chain address, or packet key. Returns the account's safe address and advertised multiaddresses."
+  input_schema:
+    $schema: "https://json-schema.org/draft/2020-12/schema"
+    properties:
+      address:
+        default: ~
+        description: "20-byte chain address, with or without `0x`."
+        type:
+          - string
+          - "null"
+      key_id:
+        default: ~
+        description: Blokli key id.
+        format: uint32
+        minimum: 0
+        type:
+          - integer
+          - "null"
+      packet_key:
+        default: ~
+        description: "32-byte packet key, with or without `0x`."
+        type:
+          - string
+          - "null"
+    type: object
+  name: get_account
+- description: "Return native xDAI, wxHOPR, Safe allowance, and total indexed transaction count for an address. Amounts include raw base units and token units. Historical balances and a pending/confirmed nonce split are not available."
+  input_schema:
+    $schema: "https://json-schema.org/draft/2020-12/schema"
+    properties:
+      address:
+        description: "20-byte address, with or without `0x`."
+        type: string
+    required:
+      - address
+    type: object
+  name: get_balances
+- description: "Aggregate channel count and wxHOPR balance for a channel id, a node's direction, a Safe, or all channels. direction requires address."
+  input_schema:
+    $defs:
+      ChannelStatusArg:
+        description: Channel status filter accepted by the tools.
+        oneOf:
+          - const: open
+            description: Open and able to carry traffic.
+            type: string
+          - const: pending_to_close
+            description: "Close initiated, grace period not elapsed."
+            type: string
+          - const: closed
+            description: Closed.
+            type: string
+      Direction:
+        description: Channel direction relative to a node.
+        oneOf:
+          - const: outgoing
+            description: Channels the node funds.
+            type: string
+          - const: incoming
+            description: Channels the node receives from.
+            type: string
+          - const: both
+            description: Both directions.
+            type: string
+    $schema: "https://json-schema.org/draft/2020-12/schema"
+    properties:
+      address:
+        default: ~
+        description: Node address whose channels are aggregated.
+        type:
+          - string
+          - "null"
+      channel_id:
+        default: ~
+        description: "Concrete channel id. Mutually exclusive with `address`."
+        type:
+          - string
+          - "null"
+      direction:
+        anyOf:
+          - $ref: "#/$defs/Direction"
+          - type: "null"
+        description: "Direction relative to the node. Defaults to both when `address` is set."
+      safe_address:
+        default: ~
+        description: Optional Safe contract address filter.
+        type:
+          - string
+          - "null"
+      status:
+        anyOf:
+          - $ref: "#/$defs/ChannelStatusArg"
+          - type: "null"
+        description: Optional channel status filter.
+    type: object
+  name: get_channel_stats
+- description: "Report Blokli's chain, version, health, compatibility, and whether the indexed head advanced during an optional sample window. Use sample_seconds to check freshness; 0 skips the sample."
+  input_schema:
+    $schema: "https://json-schema.org/draft/2020-12/schema"
+    properties:
+      sample_seconds:
+        default: ~
+        description: Seconds to wait before reading the head block again. 0 disables the sample. Maximum 30.
+        format: uint64
+        minimum: 0
+        type:
+          - integer
+          - "null"
+    type: object
+  name: get_indexer_status
+- description: "Return redeemed and rejected ticket counts and wxHOPR amounts for a Safe, a node, or both."
+  input_schema:
+    $schema: "https://json-schema.org/draft/2020-12/schema"
+    properties:
+      node_address:
+        default: ~
+        description: "Node address. At least one of `safe_address` or `node_address` is required."
+        type:
+          - string
+          - "null"
+      safe_address:
+        default: ~
+        description: "Safe contract address. At least one of `safe_address` or `node_address` is required."
+        type:
+          - string
+          - "null"
+    type: object
+  name: get_redeemed_stats
+- description: "List Safes matching a contract address, owner, or registered node, with each Safe's wxHOPR balance. Returns items, total, and the next cursor."
+  input_schema:
+    $schema: "https://json-schema.org/draft/2020-12/schema"
+    properties:
+      address:
+        default: ~
+        description: Safe contract address.
+        type:
+          - string
+          - "null"
+      cursor:
+        default: ~
+        description: Cursor returned by a previous call with the same arguments.
+        type:
+          - string
+          - "null"
+      owner:
+        default: ~
+        description: Current Safe owner address.
+        type:
+          - string
+          - "null"
+      page_size:
+        default: ~
+        description: "Requested page size, capped by the server's `--page-size`."
+        format: uint16
+        maximum: 65535
+        minimum: 0
+        type:
+          - integer
+          - "null"
+      registered_node:
+        default: ~
+        description: Node address registered with the Safe.
+        type:
+          - string
+          - "null"
+    type: object
+  name: get_safe
+- description: Return the current state of a Blokli-tracked transaction by its tracking id. This is not the on-chain transaction hash.
+  input_schema:
+    $schema: "https://json-schema.org/draft/2020-12/schema"
+    properties:
+      tx_id:
+        description: "Blokli transaction tracking id, not the on-chain transaction hash."
+        type: string
+    required:
+      - tx_id
+    type: object
+  name: get_transaction
+- description: "List a node's channels in one or both directions, with status filter, total count, total wxHOPR balance, and cursor paging. The node is resolved by chain address."
+  input_schema:
+    $defs:
+      ChannelStatusArg:
+        description: Channel status filter accepted by the tools.
+        oneOf:
+          - const: open
+            description: Open and able to carry traffic.
+            type: string
+          - const: pending_to_close
+            description: "Close initiated, grace period not elapsed."
+            type: string
+          - const: closed
+            description: Closed.
+            type: string
+      Direction:
+        description: Channel direction relative to a node.
+        oneOf:
+          - const: outgoing
+            description: Channels the node funds.
+            type: string
+          - const: incoming
+            description: Channels the node receives from.
+            type: string
+          - const: both
+            description: Both directions.
+            type: string
+    $schema: "https://json-schema.org/draft/2020-12/schema"
+    properties:
+      address:
+        description: Node address whose channels are listed.
+        type: string
+      cursor:
+        default: ~
+        description: Cursor returned by a previous call with the same arguments.
+        type:
+          - string
+          - "null"
+      direction:
+        anyOf:
+          - $ref: "#/$defs/Direction"
+          - type: "null"
+        description: Direction relative to the node. Defaults to outgoing.
+      page_size:
+        default: ~
+        description: "Requested page size, capped by the server's `--page-size`."
+        format: uint16
+        maximum: 65535
+        minimum: 0
+        type:
+          - integer
+          - "null"
+      status:
+        anyOf:
+          - $ref: "#/$defs/ChannelStatusArg"
+          - type: "null"
+        description: Optional channel status filter.
+    required:
+      - address
+    type: object
+  name: list_channels
+- description: "List service registry entries for a service type, a node, or both, with cursor paging. Blokli does not enumerate the whole registry, so at least one filter is required."
+  input_schema:
+    $schema: "https://json-schema.org/draft/2020-12/schema"
+    properties:
+      cursor:
+        default: ~
+        description: Cursor returned by a previous call with the same arguments.
+        type:
+          - string
+          - "null"
+      node:
+        default: ~
+        description: Node address offering the service.
+        type:
+          - string
+          - "null"
+      page_size:
+        default: ~
+        description: "Requested page size, capped by the server's `--page-size`."
+        format: uint16
+        maximum: 65535
+        minimum: 0
+        type:
+          - integer
+          - "null"
+      service_type:
+        default: ~
+        description: "Service type name such as `gvpn:exit`, or a 0x-prefixed 32-byte id."
+        type:
+          - string
+          - "null"
+    type: object
+  name: list_services
+- description: Submit a hex-encoded signed transaction and wait up to timeout_seconds for a terminal status. A timeout or tracking failure returns status_unknown with the tracking id; resume with get_transaction instead of resubmitting. Requires --allow-writes.
+  input_schema:
+    $schema: "https://json-schema.org/draft/2020-12/schema"
+    properties:
+      signed_transaction:
+        description: "Hex-encoded signed transaction bytes, with or without `0x`."
+        type: string
+      timeout_seconds:
+        default: ~
+        description: Seconds to wait for a terminal status. Defaults to 60. Maximum 300.
+        format: uint64
+        minimum: 0
+        type:
+          - integer
+          - "null"
+    required:
+      - signed_transaction
+    type: object
+  name: submit_transaction
+- description: "Collect a bounded sample from one Blokli subscription and return its health. Stops at max_items (capped by --page-size) or max_seconds (maximum 30), then drops the stream."
+  input_schema:
+    $defs:
+      SubscriptionKind:
+        description: "Subscription names accepted by `subscription_snapshot`."
+        oneOf:
+          - const: channels
+            description: "Channel updates, including the current channels."
+            type: string
+          - const: accounts
+            description: "Account updates, including the current accounts."
+            type: string
+          - const: health
+            description: Blokli readiness updates.
+            type: string
+          - const: ticket_params
+            description: Ticket price and winning-probability updates.
+            type: string
+          - const: safe_deployments
+            description: "Safe deployment updates, including the current safes."
+            type: string
+    $schema: "https://json-schema.org/draft/2020-12/schema"
+    properties:
+      max_items:
+        default: ~
+        description: "Maximum number of items to collect. Capped by the server's `--page-size`."
+        format: uint16
+        maximum: 65535
+        minimum: 0
+        type:
+          - integer
+          - "null"
+      max_seconds:
+        default: ~
+        description: Maximum seconds to wait. Maximum 30.
+        format: uint64
+        minimum: 0
+        type:
+          - integer
+          - "null"
+      subscription:
+        $ref: "#/$defs/SubscriptionKind"
+        description: Which subscription to sample.
+    required:
+      - subscription
+    type: object
+  name: subscription_snapshot

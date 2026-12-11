@@ -1,0 +1,9 @@
+---
+source: mcp/tests/tools.rs
+expression: structured(&result)
+---
+balance:
+  unit: HOPR
+  value: "7.25"
+  wei: "7250000000000000000"
+count: 5
