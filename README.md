@@ -50,6 +50,7 @@ See the `health` module on [docs.rs](https://docs.rs/blokli-client) for status d
 
 - `client/`: `blokli-client` library, Cynic GraphQL types, query helpers, subscriptions, transactions, and test utilities
 - `inspector/`: CLI helper for inspecting a running Blokli instance through the client
+- `mcp/`: native Model Context Protocol server for Blokli, built on the client
 - `tests/integration/`: client integration tests against a running Blokli-compatible environment
 
 ## Development
@@ -87,6 +88,15 @@ Run the inspector:
 just run-inspector --help
 ```
 
+Run the MCP server:
+
+```bash
+just run-mcp --help
+```
+
+The server reads Blokli through `--url` or `BLOKLI_URL` and speaks MCP over stdio. See `mcp/README.md` for the tool list, client
+configuration, and example agent prompts.
+
 ## Test Utilities
 
 The `testing` feature exposes an in-memory test client:
@@ -121,6 +131,7 @@ Run a specific package:
 ```bash
 just test-package blokli-client
 just test-package blokli-inspector
+just test-package blokli-mcp
 ```
 
 Run integration tests:
@@ -141,6 +152,7 @@ setting `BLOKLI_TEST_REMOTE_IMAGE` overrides the pinned default image.
 - `client/src/errors.rs`: client error types
 - `client/tests/`: client unit and mock-server tests
 - `inspector/src/`: inspector CLI implementation
+- `mcp/src/`: MCP server implementation
 - `tests/integration/`: integration test fixtures and test cases
 
 ## Useful Commands

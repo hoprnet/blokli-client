@@ -14,7 +14,7 @@ default:
 quick: fmt clippy check check-versions
 
 # Verify the workspace `blokli-client` dependency matches the client crate version,
-# so a published `blokli-inspector` always depends on the matching client release
+# so a published `blokli-inspector` or `blokli-mcp` always depends on the matching client release
 check-versions:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -23,7 +23,7 @@ check-versions:
     if [[ "${client_version}" != "${dep_version}" ]]; then
       echo "error: blokli-client version mismatch: client/Cargo.toml is ${client_version}," >&2
       echo "       but [workspace.dependencies] requires ${dep_version}." >&2
-      echo "       Update the workspace dependency so the published inspector depends on the matching client." >&2
+      echo "       Update the workspace dependency so the published inspector and MCP server depend on the matching client." >&2
       exit 1
     fi
     echo "blokli-client version in sync: ${client_version}"
@@ -114,6 +114,10 @@ clippy-fix:
 # Run the Blokli inspector CLI
 run-inspector *args:
     cargo run -p blokli-inspector -- {{ args }}
+
+# Run the Blokli MCP server over stdio
+run-mcp *args:
+    cargo run -p blokli-mcp -- {{ args }}
 
 # ============================================================================
 # Documentation

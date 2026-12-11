@@ -6,6 +6,7 @@
 
 - `client/` — `blokli-client` library, generated Cynic GraphQL types, query helpers, subscriptions, transaction helpers, and test support
 - `inspector/` — CLI/TUI-style helper for inspecting Blokli data through the client
+- `mcp/` — native Model Context Protocol server for Blokli, built on the client
 - `tests/integration/` — client integration tests against a running Blokli-compatible test environment
 - `tests/smoke/` — smoke-test assets for validating client behavior against deployed or containerized services
 
@@ -21,6 +22,7 @@ For narrower validation, use package-specific commands such as:
 just test-package blokli-client
 cargo test -p blokli-client
 cargo test -p blokli-inspector
+cargo test -p blokli-mcp
 ```
 
 Run `just` with no arguments to see the currently available commands.
@@ -32,6 +34,7 @@ Run `just` with no arguments to see the currently available commands.
 - `client/src/api/` — Generated or schema-facing API types
 - `client/src/client/` — Public client implementation for queries, subscriptions, transactions, and test helpers
 - `client/src/errors.rs` — Client error types and conversions
+- `mcp/README.md` — MCP server tool list, flags, client configuration, and example agent prompts
 
 ## Build Commands
 
@@ -128,6 +131,15 @@ Implement `From`/`TryFrom` conversions at the client boundary when translating G
 - `inspector/` is a consumer of the client library
 - Keep inspector-specific formatting, table rendering, and CLI concerns out of the library
 - Use the inspector when a behavior is useful for humans but not part of the reusable client API
+
+### MCP server
+
+- `mcp/` is a consumer of the client library and a binary crate
+- stdout carries the MCP protocol; write every log line to stderr
+- Return structured MCP tool errors with the stable codes in `mcp/src/error.rs`; never include the endpoint or its credentials
+- Register write tools only when `--allow-write-tools` names them
+- Keep the static tool-to-root-field map in `mcp/tests/schema_drift.rs` in sync with the tools and `client/target-api-schema.graphql`
+- Order list results deterministically and paginate them with an opaque `next_cursor`
 
 ## Testing
 
