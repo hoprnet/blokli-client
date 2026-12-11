@@ -1,0 +1,19 @@
+---
+source: mcp/tests/tools.rs
+expression: canonical(structured(&result))
+---
+items:
+  - address: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    chain_key: "0x1111111111111111111111111111111111111111"
+    hopr_balance:
+      unit: HOPR
+      value: "42"
+      wei: "42000000000000000000"
+    module_address: "0x9999999999999999999999999999999999999999"
+    owners:
+      - "0x1111111111111111111111111111111111111111"
+    registered_nodes:
+      - "0x1111111111111111111111111111111111111111"
+    threshold: "1"
+next_cursor: ~
+total: 1
