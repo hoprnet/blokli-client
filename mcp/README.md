@@ -104,7 +104,9 @@ requested timeout.
 - Without `--allow-writes`, the tool is absent from `tools/list` and a direct call returns the unknown-tool error.
 - A tracking timeout returns `{ "tx_id": ..., "status": "status_unknown", "diagnosis": ... }`, not an error. `diagnosis` is `null` when
   Blokli has no explanation. Resume with `get_transaction`; do not resubmit the same intent.
-- If tracking fails after submission, the result keeps the tracking id and returns `status_unknown` with a stable `tracking_error` code.
+- A reverted, submission-failed, or validation-failed tracking outcome returns the tracking id and `reverted`, `submission_failed`, or
+  `validation_failed` with no `tracking_error`.
+- Any other tracking failure after submission returns `status_unknown` with the tracking id and a stable `tracking_error` code.
 - Blokli's server-side transaction allow-set still applies. This server does not add a contract allow-list of its own; a client-side
   contract allow-list is a follow-up.
 

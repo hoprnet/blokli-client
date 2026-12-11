@@ -597,8 +597,9 @@ where
     /// Submits a signed transaction and waits for a terminal status.
     #[tool(
         description = "Submit a hex-encoded signed transaction and wait up to timeout_seconds for a terminal status. \
-                       A timeout or tracking failure returns status_unknown with the tracking id; resume with \
-                       get_transaction instead of resubmitting. Requires --allow-writes."
+                       A reverted, submission-failed, or validation-failed tracking outcome returns that status with \
+                       the tracking id. A timeout or other tracking failure returns status_unknown with the tracking \
+                       id; resume with get_transaction instead of resubmitting. Requires --allow-writes."
     )]
     pub async fn submit_transaction(&self, Parameters(args): Parameters<SubmitTransactionArgs>) -> CallToolResult {
         self.execute("submit_transaction", async move {

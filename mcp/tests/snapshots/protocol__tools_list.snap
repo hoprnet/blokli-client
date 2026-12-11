@@ -274,7 +274,7 @@ expression: "tools.iter().map(canonical).collect::<Vec<_>>()"
           - "null"
     type: object
   name: list_services
-- description: Submit a hex-encoded signed transaction and wait up to timeout_seconds for a terminal status. A timeout or tracking failure returns status_unknown with the tracking id; resume with get_transaction instead of resubmitting. Requires --allow-writes.
+- description: "Submit a hex-encoded signed transaction and wait up to timeout_seconds for a terminal status. A reverted, submission-failed, or validation-failed tracking outcome returns that status with the tracking id. A timeout or other tracking failure returns status_unknown with the tracking id; resume with get_transaction instead of resubmitting. Requires --allow-writes."
   input_schema:
     $schema: "https://json-schema.org/draft/2020-12/schema"
     properties:
