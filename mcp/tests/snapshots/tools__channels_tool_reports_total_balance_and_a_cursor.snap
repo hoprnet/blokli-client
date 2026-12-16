@@ -1,0 +1,33 @@
+---
+source: mcp/tests/tools.rs
+expression: output
+---
+total_matches: 3
+total_balance:
+  wei: "4000000000000000000"
+  units: "4"
+  token: wxHOPR
+channels:
+  - channel_id: "0000000000000000000000000000000000000000000000000000000000000001"
+    source_key_id: 1
+    destination_key_id: 2
+    status: OPEN
+    balance:
+      wei: "1500000000000000000"
+      units: "1.5"
+      token: wxHOPR
+    epoch: 1
+    ticket_index: 0
+    closure_time: ~
+  - channel_id: "0000000000000000000000000000000000000000000000000000000000000002"
+    source_key_id: 1
+    destination_key_id: 3
+    status: PENDINGTOCLOSE
+    balance:
+      wei: "2000000000000000000"
+      units: "2"
+      token: wxHOPR
+    epoch: 1
+    ticket_index: 0
+    closure_time: ~
+next_cursor: eyJ2ZXJzaW9uIjoxLCJ0b29sIjoicXVlcnlfY2hhbm5lbHMiLCJmaWx0ZXJzIjoic291cmNlPTE7ZGVzdGluYXRpb249YW55O3N0YXR1cz1hbnk7c2FmZT1hbnkiLCJvZmZzZXQiOjJ9

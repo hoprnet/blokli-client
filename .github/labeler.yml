@@ -18,6 +18,9 @@ documentation:
 crate:blokli-client:
   - changed-files:
       - any-glob-to-any-file: client/**
+crate:blokli-mcp:
+  - changed-files:
+      - any-glob-to-any-file: mcp/**
 helm:
   - changed-files:
       - any-glob-to-any-file: charts/**

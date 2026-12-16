@@ -108,6 +108,7 @@ jobs:
             rust:
               - "client/**"
               - "inspector/**"
+              - "mcp/**"
               - "tests/**"
               - "Cargo.toml"
               - "Cargo.lock"

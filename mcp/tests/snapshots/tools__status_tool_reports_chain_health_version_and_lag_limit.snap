@@ -1,0 +1,35 @@
+---
+source: mcp/tests/tools.rs
+expression: output
+---
+chain:
+  chain_id: 100
+  network: rotsee
+  head_block: 1234
+  finality: 3
+  expected_block_time_seconds: 5
+  ticket_price:
+    wei: "100"
+    units: "0.0000000000000001"
+    token: wxHOPR
+  key_binding_fee:
+    wei: "10000000000000000"
+    units: "0.01"
+    token: wxHOPR
+  min_ticket_winning_probability: 0.000125
+  gas_price_wei: "1000000000"
+  max_fee_per_gas_wei: "3000000000"
+  max_priority_fee_per_gas_wei: "100000000"
+  contract_addresses:
+    channels: "0x77C9414043d27fdC98A6A2d73fc77b9b383092a7"
+head_block: 1234
+head_block_lag: ~
+head_block_lag_reason: "the schema exposes Blokli's indexed or observed head block only; it does not expose a separate chain head or block timestamps, so lag cannot be computed"
+health: OK
+readiness_note: live readiness is available from the health subscription; use snapshot_subscriptions with the health kind
+version: 0.38.3
+compatibility:
+  api_version: "1"
+  supported_client_versions: "*"
+  features:
+    - subscriptions

@@ -160,6 +160,8 @@
             );
           };
 
+          # blokli-mcp crate information is not needed: the package reads mcp/Cargo.toml directly.
+
           # Create source trees for different build contexts using nix-lib
           sources = {
             main = nixLib.mkSrc {
@@ -213,10 +215,21 @@
               ;
           };
 
+          blokliMcpPackages = import ./nix/packages/blokli-mcp.nix {
+            inherit
+              lib
+              builders
+              sources
+              rev
+              nixLib
+              ;
+          };
+
           # Combine all packages
           packages =
             blokliClientPackages
             // blokliInspectorPackages
+            // blokliMcpPackages
             // {
               # Additional standalone packages
 
