@@ -12,17 +12,14 @@
 //! subscription behavior close to the public traits, but callers remain responsible for modeling the state transitions
 //! they care about in their mutator.
 
-use std::{
-    ops::Div,
-    sync::Arc,
-    time::{Duration, SystemTime},
-};
+use std::{ops::Div, sync::Arc, time::Duration};
 
 use async_broadcast::TrySendError;
 use futures::{Stream, StreamExt};
 use futures_time::{stream::StreamExt as TimeStreamExt, time::Duration as Duration2};
 use hopr_types::{crypto::types::Hash, primitive::prelude::HoprBalance as PrimitiveHoprBalance};
 use indexmap::IndexMap;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
     api::{types::*, v1::graphql::services::service_type_name, *},
@@ -1816,6 +1813,10 @@ impl<M: BlokliTestStateMutator + Send + Sync> BlokliTransactionClient for Blokli
         let tx_id = hex::encode(rand::random_iter::<u8>().take(16).collect::<Vec<_>>());
         let tx_hash = hex::encode(rand::random_iter::<u8>().take(32).collect::<Vec<_>>());
 
+        let submitted_at = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .map_err(|e| ErrorKind::MockClientError(e.into()))?;
+
         let mut state = self.state.write();
 
         let mut internal_tx_failure_reason: Option<String> = None;
@@ -1848,7 +1849,7 @@ impl<M: BlokliTestStateMutator + Send + Sync> BlokliTransactionClient for Blokli
             Transaction {
                 id: tx_id.clone().into(),
                 status,
-                submitted_at: DateTime(chrono::DateTime::<chrono::Utc>::from(SystemTime::now()).to_rfc3339()),
+                submitted_at: DateTime(submitted_at),
                 transaction_hash: Hex32(tx_hash.clone()),
                 safe_execution: (self.use_internal_txs && status == TransactionStatus::Confirmed).then(|| {
                     SafeExecution {

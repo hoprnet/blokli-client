@@ -13,7 +13,6 @@ release = false
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 blokli-client = { workspace = true, features = ["curvy", "serde"] }
-chrono = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 curvy-bindings = { workspace = true }
 curvy-chain-api = { workspace = true }

@@ -3,10 +3,10 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
-use chrono::{DateTime, Utc};
 use serde_json::Value;
 use tracing::{info, warn};
 
@@ -135,7 +135,7 @@ impl DockerEnvironment {
         format!("blokli-{}-{}", self.config.stack_id, service)
     }
 
-    pub fn collect_logs(&self, name: &str, timestamp: DateTime<Utc>) -> Result<PathBuf> {
+    pub fn collect_logs(&self, name: &str, timestamp: u64) -> Result<PathBuf> {
         if !self.running {
             bail!("Docker stack not running");
         }
@@ -144,7 +144,6 @@ impl DockerEnvironment {
         let container = self.container_name(name);
         let command = build_command("docker", &["logs", &container]);
         let logs = capture_command(command, &format!("docker logs {container}"))?;
-        let timestamp = timestamp.format("%Y%m%d_%H%M%S");
         let filename = format!("blokli-integration/{}/{}/{}.log", self.config.stack_id, timestamp, name);
         let log_path = PathBuf::from("/tmp").join(filename);
 
@@ -206,8 +205,10 @@ impl DockerEnvironment {
 
 impl Drop for DockerEnvironment {
     fn drop(&mut self) {
-        let timestamp = Utc::now();
         if self.running {
+            let timestamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs());
             if let Err(err) = self.collect_logs("bloklid", timestamp) {
                 warn!(error = ?err, "failed to collect bloklid logs");
             }
