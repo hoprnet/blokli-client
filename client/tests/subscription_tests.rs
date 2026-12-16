@@ -577,6 +577,33 @@ async fn subscribe_service_registry_config_forwards_complete_state() -> Result<(
     Ok(())
 }
 
+#[tokio::test]
+async fn subscribe_safe_hopr_approval_forwards_the_allowance() -> Result<()> {
+    let payload = serde_json::json!({
+        "data": {
+            "s0": {
+                "owner": "0x3333333333333333333333333333333333333333",
+                "spender": "0x7777777777777777777777777777777777777777",
+                "allowance": "62.5 wxHOPR",
+            },
+        },
+    });
+    let (base_url, server) = spawn_single_streaming_server(format!("event: next\ndata: {payload}\n\n")).await?;
+    let client = BlokliClient::new(base_url, BlokliClientConfig::default());
+
+    let mut stream = client.subscribe_safe_hopr_approval([0x33; 20])?;
+    let approval = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("subscription ended before delivering the allowance"))??;
+
+    assert_eq!(approval.owner, "0x3333333333333333333333333333333333333333");
+    assert_eq!(approval.spender, "0x7777777777777777777777777777777777777777");
+    assert_eq!(approval.allowance.0, "62.5 wxHOPR");
+
+    server.await??;
+    Ok(())
+}
+
 fn format_service_event(kind: &str, entry: Option<serde_json::Value>) -> String {
     let payload = serde_json::json!({
         "data": {
