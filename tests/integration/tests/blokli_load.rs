@@ -5,6 +5,7 @@ use blokli_client::api::{BlokliQueryClient, SafeSelector};
 use blokli_integration_tests::{
     constants::parsed_safe_balance,
     fixtures::{IntegrationFixture, integration_fixture as fixture, poll_until},
+    load,
 };
 use rstest::*;
 use serial_test::serial;
@@ -129,5 +130,61 @@ async fn open_multiple_channels_simultaneously(#[future(awt)] fixture: Integrati
 
     let _ = futures::future::try_join_all(open_channel_futs).await?;
 
+    Ok(())
+}
+
+#[rstest]
+#[test_log::test(tokio::test)]
+#[serial]
+#[ignore = "load scenario; run with `just load-test`"]
+/// Runs the load scenario configured through `LOAD_*` environment variables and writes the JSON result to
+/// `LOAD_RESULT_PATH`. Needs `ANVIL_ACCOUNTS` of at least `LOAD_NODES + 1`. The report is written first; the test then
+/// fails on node failures, when no event was received, or when an observer, session or node subscription was lost.
+/// Missing events and latency are informational only.
+async fn load_scenario(#[future(awt)] fixture: IntegrationFixture) -> Result<()> {
+    let params = load::LoadParams::from_env()?;
+    let report = load::run_scenario(&fixture, params).await?;
+    let path = load::result_path();
+    load::write_report(&report, &path).await?;
+
+    tracing::info!(path = %path.display(), missing = report.events.totals.missing, "load result written");
+    assert_eq!(
+        report.node_failures, 0,
+        "{} node lifecycles failed",
+        report.node_failures
+    );
+    let sessions = report.sessions.as_ref();
+    let node_subscribers = report.node_subscribers.as_ref();
+    let expected = report.events.totals.expected
+        + sessions.map_or(0, |sessions| sessions.events.totals.expected)
+        + node_subscribers.map_or(0, |nodes| nodes.events.totals.expected);
+    let received = report.events.totals.received
+        + sessions.map_or(0, |sessions| sessions.events.totals.received)
+        + node_subscribers.map_or(0, |nodes| nodes.events.totals.received);
+    assert!(expected > 0, "the scenario produced no expected events");
+    assert!(received > 0, "observers received no events");
+    let mut silent = report.events.silent_kinds();
+    if let Some(sessions) = sessions {
+        silent.extend(sessions.events.silent_kinds());
+        assert_eq!(sessions.open_failures, 0, "observer sessions failed to open");
+        assert_eq!(sessions.lost_subscriptions, 0, "observer sessions lost a subscription");
+    }
+    if let Some(nodes) = node_subscribers {
+        silent.extend(nodes.events.silent_kinds());
+        assert_eq!(
+            nodes.open_failures + nodes.stream_ends,
+            0,
+            "node subscriptions were lost"
+        );
+    }
+    assert!(
+        silent.is_empty(),
+        "no event received for kinds {silent:?}; this points at the harness or the server, not at load"
+    );
+    assert_eq!(
+        report.observers_lost_subscription(),
+        0,
+        "observers lost a subscription (stream ended or could not be opened)"
+    );
     Ok(())
 }
