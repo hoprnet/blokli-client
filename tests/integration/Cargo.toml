@@ -13,7 +13,6 @@ release = false
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 blokli-client = { workspace = true, features = ["curvy", "serde"] }
-chrono = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 curvy-bindings = { workspace = true }
 curvy-chain-api = { workspace = true }
@@ -37,6 +36,7 @@ reqwest = { workspace = true }
 rstest = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+time = { workspace = true }
 tokio = { workspace = true, features = [
   "fs",
   "macros",

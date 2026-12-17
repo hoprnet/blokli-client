@@ -3,10 +3,10 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
-use chrono::{DateTime, Utc};
 use serde_json::Value;
 use tracing::{info, warn};
 
@@ -27,6 +27,9 @@ impl DockerEnvironment {
     }
 
     pub fn ensure_image_available(&self) -> Result<()> {
+        if self.config.use_local_image {
+            return self.use_local_image();
+        }
         if let Some(remote) = &self.config.remote_image {
             return self.pull_remote_image(remote);
         }
@@ -37,6 +40,21 @@ impl DockerEnvironment {
             "No usable local bloklid Docker image found at {} and BLOKLI_TEST_REMOTE_IMAGE is not set",
             self.config.project_root.join("result").display()
         );
+    }
+
+    /// Uses the image tag that already exists locally, without loading `result` or pulling.
+    fn use_local_image(&self) -> Result<()> {
+        let mut cmd = Command::new("docker");
+        cmd.args(["image", "inspect", "--format", "{{.Id}}"])
+            .arg(&self.config.bloklid_image);
+        capture_command(cmd, "docker image inspect bloklid image").with_context(|| {
+            format!(
+                "BLOKLI_TEST_USE_LOCAL_IMAGE is set but image {} does not exist locally",
+                self.config.bloklid_image
+            )
+        })?;
+        info!(image = %self.config.bloklid_image, "using the local bloklid Docker image");
+        Ok(())
     }
 
     fn try_load_local_image(&self) -> Result<bool> {
@@ -135,7 +153,7 @@ impl DockerEnvironment {
         format!("blokli-{}-{}", self.config.stack_id, service)
     }
 
-    pub fn collect_logs(&self, name: &str, timestamp: DateTime<Utc>) -> Result<PathBuf> {
+    pub fn collect_logs(&self, name: &str, timestamp: u64) -> Result<PathBuf> {
         if !self.running {
             bail!("Docker stack not running");
         }
@@ -144,7 +162,6 @@ impl DockerEnvironment {
         let container = self.container_name(name);
         let command = build_command("docker", &["logs", &container]);
         let logs = capture_command(command, &format!("docker logs {container}"))?;
-        let timestamp = timestamp.format("%Y%m%d_%H%M%S");
         let filename = format!("blokli-integration/{}/{}/{}.log", self.config.stack_id, timestamp, name);
         let log_path = PathBuf::from("/tmp").join(filename);
 
@@ -161,6 +178,13 @@ impl DockerEnvironment {
         cmd.current_dir(&self.config.integration_dir);
         cmd.env("STACK_ID", &self.config.stack_id);
         cmd.env("BLOKLID_IMAGE", &self.config.bloklid_image);
+        cmd.env("ANVIL_ACCOUNTS", self.config.anvil_accounts.to_string());
+        cmd.env("ANVIL_BALANCE", self.config.anvil_balance.to_string());
+        cmd.env("ANVIL_BLOCK_TIME", &self.config.anvil_block_time);
+        match self.config.expected_block_time_ms {
+            Some(millis) => cmd.env("BLOKLI_EXPECTED_BLOCK_TIME_MS", millis.to_string()),
+            None => cmd.env_remove("BLOKLI_EXPECTED_BLOCK_TIME_MS"),
+        };
         cmd.env(
             "ANVIL_PORT",
             self.config
@@ -206,8 +230,10 @@ impl DockerEnvironment {
 
 impl Drop for DockerEnvironment {
     fn drop(&mut self) {
-        let timestamp = Utc::now();
         if self.running {
+            let timestamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs());
             if let Err(err) = self.collect_logs("bloklid", timestamp) {
                 warn!(error = ?err, "failed to collect bloklid logs");
             }

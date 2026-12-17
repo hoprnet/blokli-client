@@ -25,8 +25,13 @@ ignore = [
   # Review by: 2026-06-30
   "RUSTSEC-2026-0173",
 
-  # RUSTSEC-2026-0253: lru unsound
-  # Crate: lru 0.16.4
+  # RUSTSEC-2026-0253: lru unsound (use-after-free in LruCache::pop)
+  # Crate: lru 0.16.4 (the 0.18.5 instance in Cargo.lock is patched)
+  # Transitive: curvy-sdk 0.2.0 -> curvy-abi 0.2.0 -> alloy 1.8.3 -> alloy-contract 1.8.3
+  #            -> alloy-provider 1.8.3 -> lru 0.16
+  # Status: patched 0.18.2 is a semver-major jump, and alloy-provider 1.8.3 caps lru below 0.18.
+  #         Removal needs a curvy-sdk or curvy-abi release that uses alloy-provider 2.x.
+  # Review by: 2026-12-31
   "RUSTSEC-2026-0253",
 
   # RUSTSEC-2026-0387: crypto-bigint timing variability in constant-time operations
