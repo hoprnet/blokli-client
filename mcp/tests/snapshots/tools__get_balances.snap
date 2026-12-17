@@ -1,0 +1,18 @@
+---
+source: mcp/tests/tools.rs
+expression: structured(&result)
+---
+address: "0x1111111111111111111111111111111111111111"
+hopr:
+  unit: HOPR
+  value: "10"
+  wei: "10000000000000000000"
+native:
+  unit: xDAI
+  value: "1.5"
+  wei: "1500000000000000000"
+safe_allowance:
+  unit: HOPR
+  value: "100"
+  wei: "100000000000000000000"
+transaction_count: 7

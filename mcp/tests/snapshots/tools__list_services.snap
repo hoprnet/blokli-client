@@ -1,0 +1,19 @@
+---
+source: mcp/tests/tools.rs
+expression: canonical(structured(&result))
+---
+items:
+  - metadata: "0xbeef"
+    node: "0x1111111111111111111111111111111111111111"
+    registered_at: "2023-11-14T22:16:40Z"
+    safe: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    service_type: "gvpn:entry"
+    updated_at: "2023-11-14T22:18:20Z"
+  - metadata: "0xdead"
+    node: "0x1111111111111111111111111111111111111111"
+    registered_at: "2023-11-14T22:13:20Z"
+    safe: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    service_type: "gvpn:exit"
+    updated_at: "2023-11-14T22:15:00Z"
+next_cursor: eyJvZmZzZXQiOjIsImFyZ3MiOiJ7XCJzZXJ2aWNlX3R5cGVcIjpudWxsLFwibm9kZVwiOlwiMHgxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExXCIsXCJwYWdlX3NpemVcIjoyfSJ9
+total: 3

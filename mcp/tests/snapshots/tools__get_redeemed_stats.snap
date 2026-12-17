@@ -1,0 +1,14 @@
+---
+source: mcp/tests/tools.rs
+expression: structured(&result)
+---
+redeemed:
+  unit: HOPR
+  value: "3.25"
+  wei: "3250000000000000000"
+redemption_count: 4
+rejected:
+  unit: HOPR
+  value: "0.75"
+  wei: "750000000000000000"
+rejection_count: 2

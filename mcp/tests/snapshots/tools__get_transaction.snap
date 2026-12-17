@@ -1,0 +1,9 @@
+---
+source: mcp/tests/tools.rs
+expression: structured(&result)
+---
+safe_execution: ~
+status: pending
+submitted_at: "2026-01-02T03:04:05Z"
+transaction_hash: "0xabababababababababababababababababababababababababababababababab"
+tx_id: tx-pending

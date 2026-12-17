@@ -160,6 +160,18 @@
             );
           };
 
+          # blokli-mcp crate information
+          blokliMcpCrateInfoOriginal = craneLib.crateNameFromCargoToml {
+            cargoToml = ./mcp/Cargo.toml;
+          };
+          blokliMcpCrateInfo = {
+            pname = "blokli-mcp";
+            # Normalize version to major.minor.patch for consistent caching
+            version = pkgs.lib.strings.concatStringsSep "." (
+              pkgs.lib.lists.take 3 (builtins.splitVersion blokliMcpCrateInfoOriginal.version)
+            );
+          };
+
           # Create source trees for different build contexts using nix-lib
           sources = {
             main = nixLib.mkSrc {
@@ -213,10 +225,22 @@
               ;
           };
 
+          blokliMcpPackages = import ./nix/packages/blokli-mcp.nix {
+            inherit
+              lib
+              builders
+              sources
+              blokliMcpCrateInfo
+              rev
+              nixLib
+              ;
+          };
+
           # Combine all packages
           packages =
             blokliClientPackages
             // blokliInspectorPackages
+            // blokliMcpPackages
             // {
               # Additional standalone packages
 
