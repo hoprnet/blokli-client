@@ -38,6 +38,7 @@ use hex::ToHex;
 use hopr_types::{crypto::types::Hash, internal::channels::generate_channel_id, primitive::prelude::HoprBalance};
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 use serde::Serialize;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::{
     sync::watch,
     task::{JoinHandle, JoinSet},
@@ -1622,7 +1623,7 @@ pub async fn run_scenario(fixture: &IntegrationFixture, params: LoadParams) -> R
     }
     let nodes: Vec<AnvilAccount> = accounts[1..=params.nodes].to_vec();
 
-    let started_at = chrono::Utc::now();
+    let started_at = OffsetDateTime::now_utc();
     let started = Instant::now();
     let metrics_scraper = match &params.metrics_url {
         Some(metrics_url) => {
@@ -1831,7 +1832,9 @@ pub async fn run_scenario(fixture: &IntegrationFixture, params: LoadParams) -> R
             anvil_block_time_secs: config.anvil_settings_applied.then(|| config.anvil_block_time.clone()),
         },
         params,
-        started_at: started_at.to_rfc3339(),
+        started_at: started_at
+            .format(&Rfc3339)
+            .context("failed to format load run start time")?,
         duration_secs: started.elapsed().as_secs_f64(),
         node_failures,
         observers: observers.iter().map(Observer::report).collect(),
