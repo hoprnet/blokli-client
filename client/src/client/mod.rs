@@ -104,11 +104,7 @@ pub struct BlokliClientConfig {
     /// When `None`, the client uses system DNS. When set, both GraphQL requests and SSE subscription connections use
     /// the override.
     pub dns_override: Option<BlokliDnsOverride>,
-    /// Network interface that every GraphQL and SSE socket is bound to, such as `en0` or `eth0`.
-    ///
-    /// When `None`, sockets follow the routing table. When set, connections leave through this interface even if
-    /// another interface owns the default route, for example a VPN tunnel run by the embedder. On macOS this pins the
-    /// socket with `IP_BOUND_IF`, which still needs a route through the interface; on Linux it uses `SO_BINDTODEVICE`.
+    /// Interface all GraphQL and SSE sockets bind to, even when a VPN owns the default route; `None` = routing table.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub interface: Option<String>,
 }
