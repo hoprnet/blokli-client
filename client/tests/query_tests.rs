@@ -500,6 +500,63 @@ async fn query_uses_dns_override_with_explicit_port() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+const LOOPBACK_INTERFACE: &str = "lo";
+#[cfg(target_os = "macos")]
+const LOOPBACK_INTERFACE: &str = "lo0";
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn default_config_binds_no_interface() {
+    assert_eq!(BlokliClientConfig::default().interface, None);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn query_reaches_server_through_bound_interface() -> anyhow::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?).parse()?;
+    let client = BlokliClient::new(
+        base_url,
+        BlokliClientConfig {
+            interface: Some(LOOPBACK_INTERFACE.into()),
+            ..Default::default()
+        },
+    );
+
+    let server = tokio::spawn(async move {
+        let (mut conn, _) = listener.accept().await?;
+        read_http_request_head(&mut conn).await?;
+        conn.write_all(format_json_response(r#"{"data":{"version":"0.19.1"}}"#).as_bytes())
+            .await?;
+        conn.shutdown().await?;
+        anyhow::Ok(())
+    });
+
+    assert_eq!(client.query_version().await?, "0.19.1");
+    server.await??;
+
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn query_fails_when_bound_interface_does_not_exist() -> anyhow::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?).parse()?;
+    let client = BlokliClient::new(
+        base_url,
+        BlokliClientConfig {
+            interface: Some("blokli-none0".into()),
+            ..Default::default()
+        },
+    );
+
+    assert!(client.query_version().await.is_err());
+
+    Ok(())
+}
+
 async fn read_http_request_head(conn: &mut tokio::net::TcpStream) -> anyhow::Result<String> {
     let mut buf = Vec::new();
     loop {

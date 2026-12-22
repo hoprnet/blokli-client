@@ -104,6 +104,13 @@ pub struct BlokliClientConfig {
     /// When `None`, the client uses system DNS. When set, both GraphQL requests and SSE subscription connections use
     /// the override.
     pub dns_override: Option<BlokliDnsOverride>,
+    /// Network interface that every GraphQL and SSE socket is bound to, such as `en0` or `eth0`.
+    ///
+    /// When `None`, sockets follow the routing table. When set, connections leave through this interface even if
+    /// another interface owns the default route, for example a VPN tunnel run by the embedder. On macOS this pins the
+    /// socket with `IP_BOUND_IF`, which still needs a route through the interface; on Linux it uses `SO_BINDTODEVICE`.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub interface: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -229,6 +236,14 @@ impl BlokliClient {
         Ok(builder.resolve(host, addr))
     }
 
+    fn apply_interface(&self, builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(interface) = &self.cfg.interface {
+            return builder.interface(interface);
+        }
+        builder
+    }
+
     fn query_client(&self) -> Result<reqwest::Client, BlokliClientError> {
         if let Some(client) = self.query_client.get() {
             return Ok(client.clone());
@@ -256,7 +271,7 @@ impl BlokliClient {
             .redirect(RedirectPolicy::limited(REDIRECT_LIMIT));
 
         Ok(self
-            .apply_dns_override(client_builder)?
+            .apply_dns_override(self.apply_interface(client_builder))?
             .build()
             .map_err(ErrorKind::from)?)
     }
@@ -277,7 +292,7 @@ impl BlokliClient {
         }
 
         Ok(self
-            .apply_dns_override(client_builder)?
+            .apply_dns_override(self.apply_interface(client_builder))?
             .build()
             .map_err(ErrorKind::from)?)
     }
