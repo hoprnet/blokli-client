@@ -104,9 +104,6 @@ pub struct BlokliClientConfig {
     /// When `None`, the client uses system DNS. When set, both GraphQL requests and SSE subscription connections use
     /// the override.
     pub dns_override: Option<BlokliDnsOverride>,
-    /// Interface all GraphQL and SSE sockets bind to, even when a VPN owns the default route; `None` = routing table.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub interface: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -162,6 +159,9 @@ impl HttpTransport for ReqwestTransport {
 pub struct BlokliClient {
     base_url: url::Url,
     cfg: BlokliClientConfig,
+    // Outside `BlokliClientConfig` so adding it keeps struct literals of the config compiling
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    interface: Option<String>,
     // Shared by all clones so requests reuse pooled connections instead of paying a TLS handshake each
     query_client: Arc<OnceLock<reqwest::Client>>,
     subscription_client: Arc<OnceLock<reqwest::Client>>,
@@ -184,6 +184,8 @@ impl BlokliClient {
         Self {
             base_url,
             cfg,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            interface: None,
             query_client: Arc::default(),
             subscription_client: Arc::default(),
             unmined_diagnosis_backoff: Arc::default(),
@@ -207,6 +209,22 @@ impl BlokliClient {
     /// Returns the client's configuration.
     pub fn config(&self) -> &BlokliClientConfig {
         &self.cfg
+    }
+
+    /// Binds all GraphQL and SSE sockets to `interface`, even when a VPN owns the default route.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn with_interface(mut self, interface: impl Into<String>) -> Self {
+        self.interface = Some(interface.into());
+        // Clients built before, e.g. by `try_new`, would ignore the interface.
+        self.query_client = Arc::default();
+        self.subscription_client = Arc::default();
+        self
+    }
+
+    /// Returns the interface set by [`Self::with_interface`]; `None` follows the routing table.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn interface(&self) -> Option<&str> {
+        self.interface.as_deref()
     }
 
     fn graphql_url(&self) -> Result<url::Url, BlokliClientError> {
@@ -234,7 +252,7 @@ impl BlokliClient {
 
     fn apply_interface(&self, builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if let Some(interface) = &self.cfg.interface {
+        if let Some(interface) = &self.interface {
             return builder.interface(interface);
         }
         builder
