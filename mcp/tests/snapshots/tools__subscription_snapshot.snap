@@ -1,0 +1,14 @@
+---
+source: mcp/tests/tools.rs
+expression: canonical(structured(&result))
+---
+health:
+  connections: 0
+  failures: 0
+  healthy: true
+  last_problem: ~
+  status: untracked
+items:
+  - state: ready
+stopped_reason: max_items
+subscription: health
