@@ -182,6 +182,10 @@
 //! Common selectors, traits, and address aliases are re-exported at the crate root. The versioned API remains available
 //! under [`api::v1`], and GraphQL response models are grouped under [`types`].
 //!
+//! # EEZ backend
+//!
+//! With the `eez` feature, `eez::EezClient` implements the same traits against an EEZ node instead of a Blokli server.
+//!
 //! # Errors
 //!
 //! Fallible operations return [`BlokliClientError`]. Use [`BlokliClientError::kind`] when matching on stable client
@@ -221,6 +225,9 @@
 /// Current Blokli client API.
 pub mod api;
 mod client;
+/// Backend for the `hopr_*` JSON-RPC API of an EEZ node.
+#[cfg(feature = "eez")]
+pub mod eez;
 /// Errors returned by the Blokli client.
 pub mod errors;
 pub mod health;

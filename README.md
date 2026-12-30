@@ -46,6 +46,20 @@ When using subscriptions:
 
 See the `health` module on [docs.rs](https://docs.rs/blokli-client) for status details and stall settings.
 
+## EEZ Backend (prototype)
+
+The `eez` feature (off by default) adds `blokli_client::eez::EezClient`, which implements the client traits against the `hopr_*` JSON-RPC
+API of an EEZ node and verifies the storage proofs of every answer. The module documentation lists what is not proven and how it differs
+from Blokli. By default the client trusts the headers of the node it talks to, which is not trustless.
+
+The feature path-depends on the `eez-hopr-rpc` and `eez-native` crates of a sibling `eez-rollup0` worktree
+(`../../eez/repos/eez-rollup0.worktrees/hopr-rpc`). Cargo reads those manifests even with the feature off, so the workspace does not build
+without that checkout, and Nix builds, CI and publishing do not work with it.
+
+```bash
+cargo test -p blokli-client --features eez
+```
+
 ## Components
 
 - `client/`: `blokli-client` library, Cynic GraphQL types, query helpers, subscriptions, transactions, and test utilities

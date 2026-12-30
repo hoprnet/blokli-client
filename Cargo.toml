@@ -5,10 +5,29 @@ resolver = "2"
 members = ["client", "inspector", "tests/integration"]
 
 [workspace.dependencies]
+# Match the versions eez-rollup0 pins, so the `eez` feature shares one set of alloy types with eez-hopr-rpc.
+alloy-consensus = { version = "=2.5.0", default-features = false }
+alloy-primitives = { version = "1", default-features = false, features = [
+  "serde",
+  "std",
+] }
+alloy-rlp = "0.3"
+alloy-rpc-types-eth = { version = "2", default-features = false, features = [
+  "serde",
+  "std",
+] }
+alloy-sol-types = { version = "1", default-features = false, features = [
+  "std",
+] }
+alloy-trie = { version = "0.9", default-features = false, features = [
+  "ethereum",
+  "std",
+] }
+# Prototype only: path dependencies on the sibling eez-rollup0 worktree.
 anyhow = "1.0.103"
 async-broadcast = "0.7.2"
 async-trait = "0.1.89"
-blokli-client = { path = "client", version = "0.38.3" }
+blokli-client = { path = "client", version = "0.39.0" }
 bytes = "1.12.1"
 clap = { version = "4.6.1", features = ["derive", "env", "string"] }
 comfy-table = { version = "7.2.2", default-features = false }
@@ -18,6 +37,8 @@ curvy-sdk = "0.2.0"
 curvy-types = "0.2.0"
 cynic = "3.13.2"
 cynic-codegen = "3.13.2"
+eez-hopr-rpc = { path = "../../eez/repos/eez-rollup0.worktrees/hopr-rpc/crates/eez-hopr-rpc", default-features = false }
+eez-native = { path = "../../eez/repos/eez-rollup0.worktrees/hopr-rpc/crates/eez-native" }
 eventsource-client = { version = "0.17.5", default-features = false }
 futures = "0.3.32"
 futures-time = "3.1.0"

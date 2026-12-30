@@ -7,14 +7,22 @@ license       = "GPL-3.0-only"
 name          = "blokli-client"
 readme        = "README.md"
 repository    = "https://github.com/hoprnet/blokli-client"
-version       = "0.38.3"
+version       = "0.39.0"
 
 [dependencies]
-anyhow          = { workspace = true }
-async-broadcast = { workspace = true, optional = true }
-async-trait     = { workspace = true }
-bytes           = { workspace = true }
-cynic           = { workspace = true, features = ["http-reqwest"] }
+alloy-consensus     = { workspace = true, optional = true }
+alloy-primitives    = { workspace = true, optional = true }
+alloy-rlp           = { workspace = true, optional = true }
+alloy-rpc-types-eth = { workspace = true, optional = true }
+alloy-sol-types     = { workspace = true, optional = true }
+alloy-trie          = { workspace = true, optional = true }
+anyhow              = { workspace = true }
+async-broadcast     = { workspace = true, optional = true }
+async-trait         = { workspace = true }
+bytes               = { workspace = true }
+cynic               = { workspace = true, features = ["http-reqwest"] }
+eez-hopr-rpc        = { workspace = true, optional = true }
+eez-native          = { workspace = true, optional = true }
 # Use custom reqwest transport (no built-in hyper transport).
 eventsource-client = { workspace = true }
 futures = { workspace = true }
@@ -47,6 +55,19 @@ hopr-types = { workspace = true, features = ["crypto", "primitive"] }
 
 [features]
 curvy = []
+# Second backend that talks to the `hopr_*` JSON-RPC API of an EEZ node and verifies storage proofs.
+eez = [
+  "dep:alloy-consensus",
+  "dep:alloy-primitives",
+  "dep:alloy-rlp",
+  "dep:alloy-rpc-types-eth",
+  "dep:alloy-sol-types",
+  "dep:alloy-trie",
+  "dep:eez-hopr-rpc",
+  "dep:eez-native",
+  "dep:serde",
+  "dep:time",
+]
 serde = ["dep:serde", "indexmap/serde"]
 testing = [
   "dep:async-broadcast",

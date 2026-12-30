@@ -255,6 +255,14 @@ pub enum ErrorKind {
     /// GraphQL returned errors without usable data.
     #[error(transparent)]
     GraphQLError(#[from] cynic::GraphQlError),
+    /// The EEZ backend has no equivalent of this operation.
+    #[cfg(feature = "eez")]
+    #[error("not supported by the EEZ backend: {0}")]
+    Unsupported(&'static str),
+    /// An answer of the EEZ node failed its proof verification.
+    #[cfg(feature = "eez")]
+    #[error("proof verification failed: {0}")]
+    Verification(#[from] eez_hopr_rpc::verify::VerifyError),
     #[cfg(feature = "testing")]
     #[error(transparent)]
     MockClientError(#[from] anyhow::Error),
