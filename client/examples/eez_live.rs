@@ -35,7 +35,10 @@ async fn main() -> anyhow::Result<()> {
         println!("  {account:?}");
     }
 
-    println!("channels: {:?}", client.query_channel_stats(ChannelSelector::default()).await?);
+    println!(
+        "channels: {:?}",
+        client.query_channel_stats(ChannelSelector::default()).await?
+    );
     for account in &accounts {
         let selector = ChannelSelector {
             filter: Some(ChannelFilter::SourceKeyId(account.keyid as u32)),

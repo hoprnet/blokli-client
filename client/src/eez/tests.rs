@@ -23,7 +23,7 @@ use futures::{Stream, StreamExt};
 use mockito::{Matcher, Mock, ServerGuard};
 use serde_json::{Value, json};
 
-use super::{BlockTag, EezClient, EezClientConfig, TrustedHeads};
+use super::{BlockTag, EezClient, EezClientConfig, TrustedHeads, VerificationStats};
 use crate::{
     api::{Result, types::*, *},
     errors::{ErrorKind, RefusalCode, TrackingErrorKind},
@@ -767,6 +767,79 @@ async fn tampered_answers_are_rejected() -> anyhow::Result<()> {
             .query_token_balance(&ALICE.0.0, Token::WxHOPR)
             .await
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn verified_reads_are_counted() -> anyhow::Result<()> {
+    let node = Node::start().await?;
+    let client = node.client()?;
+    assert_eq!(client.verification_stats(), VerificationStats::default());
+
+    client.query_token_balance(&ALICE.0.0, Token::WxHOPR).await?;
+    client.clone().query_token_balance(&BOB.0.0, Token::WxHOPR).await?;
+
+    let stats = client.verification_stats();
+    let last = stats.last_read.context("no read recorded")?;
+    let head = node.chain().blocks[0].header.clone();
+    assert_eq!(
+        (stats.reads, stats.values, stats.storage_proofs, stats.account_proofs),
+        (2, 2, 2, 2)
+    );
+    assert_eq!((stats.rejected, stats.last_error), (0, None));
+    assert_eq!(last.block_number, head.number);
+    assert_eq!(last.block_hash, head.hash_slow().0);
+    assert_eq!(last.state_root, head.state_root.0);
+    assert_eq!(last.tier, BlockTag::Safe);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rejected_read_is_recorded() -> anyhow::Result<()> {
+    let node = Node::start().await?;
+    let client = node.client()?;
+    node.chain().tamper = Some(("hopr_getBalance", |result| result["balance"] = json!("0x1")));
+
+    assert!(is_rejected(client.query_token_balance(&ALICE.0.0, Token::WxHOPR).await));
+
+    let stats = client.verification_stats();
+    assert_eq!((stats.reads, stats.rejected), (0, 1));
+    assert_eq!(stats.last_read, None);
+    assert!(stats.last_error.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pinned_client_keeps_reading_its_block() -> anyhow::Result<()> {
+    let node = Node::start().await?;
+    let client = node.client()?;
+    let pinned = client.at_block(0);
+    node.chain()
+        .set(TOKEN_ADDRESS, token::balance_slot(ALICE), U256::from(1));
+    node.chain().mine_safe();
+
+    let now = client.query_token_balance(&ALICE.0.0, Token::WxHOPR).await?;
+    let before = pinned.query_token_balance(&ALICE.0.0, Token::WxHOPR).await?;
+
+    assert_ne!(now, before);
+    assert_eq!(pinned.query_chain_info().await?.block_number, 0);
+    Ok(())
+}
+
+#[cfg(feature = "demo")]
+#[tokio::test]
+async fn the_demo_tamper_makes_reads_fail() -> anyhow::Result<()> {
+    let node = Node::start().await?;
+    let client = node.client()?;
+
+    client.clone().set_tamper(true);
+    assert!(is_rejected(client.query_token_balance(&ALICE.0.0, Token::WxHOPR).await));
+    assert!(is_rejected(client.query_chain_info().await));
+    assert!(is_rejected(client.query_channels(by_source(0)).await));
+    assert_eq!(client.verification_stats().rejected, 3);
+
+    client.set_tamper(false);
+    client.query_channels(by_source(0)).await?;
     Ok(())
 }
 

@@ -56,8 +56,15 @@ The feature path-depends on the `eez-hopr-rpc` and `eez-native` crates of a sibl
 (`../../eez/repos/eez-rollup0.worktrees/hopr-rpc`). Cargo reads those manifests even with the feature off, so the workspace does not build
 without that checkout, and Nix builds, CI and publishing do not work with it.
 
+`EezClient::verification_stats()` tells how much was verified (block, hash, state root, tier, values and proofs checked, time taken and the
+last rejection), and `EezClient::at_block()` makes several queries read the same block.
+
+The `demo` feature (off by default, implies `eez`) adds `EezClient::set_tamper()`, which corrupts one storage proof value of every answer to
+show that the client rejects it. It is for demonstrations only and must not be enabled in a real client.
+
 ```bash
 cargo test -p blokli-client --features eez
+cargo test -p blokli-client --features demo
 ```
 
 ## Components

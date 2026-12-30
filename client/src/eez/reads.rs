@@ -1,13 +1,21 @@
 //! `hopr_*` reads at one block, verified against its trusted hash and mapped to the client types.
 
-use std::collections::{HashMap, hash_map::Entry};
+#[cfg(feature = "demo")]
+use std::sync::atomic::Ordering;
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    time::Instant,
+};
 
 use alloy_primitives::{Address, B256, U256};
+use alloy_rpc_types_eth::EIP1186AccountProofResponse;
 use eez_hopr_rpc::{
-    types::{self, AccountQuery, AccountResponse, ChannelData, ChannelItem, ChannelStatus, Direction, List, Proofs},
+    types::{
+        self, AccountQuery, AccountResponse, BlockRef, ChannelData, ChannelItem, ChannelStatus, Direction, List, Proofs,
+    },
     verify::{
-        Trusted, verify_account, verify_account_list, verify_all_channels, verify_balance, verify_chain_info,
-        verify_channel_between, verify_channel_list, verify_slots,
+        Trusted, VerifyError, verify_account, verify_account_list, verify_all_channels, verify_balance,
+        verify_chain_info, verify_channel_between, verify_channel_list, verify_slots,
     },
 };
 use eez_native::{ANNOUNCEMENTS_ADDRESS, CHANNELS_ADDRESS, announcements, channels};
@@ -16,11 +24,27 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use super::{BlockTag, EezClient, rpc::Block};
+use super::{BlockTag, EezClient, rpc::Block, stats::read_of};
 use crate::{
     api::{Result, types::*},
     errors::ErrorKind,
 };
+
+/// Changes the value of the first storage proof of an answer.
+#[cfg(feature = "demo")]
+fn flip_a_proof_value(answer: &mut Value) {
+    let value = answer
+        .get_mut("proof")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .find_map(|account| account.get_mut("storageProof")?.get_mut(0)?.get_mut("value"));
+    if let Some(value) = value
+        && let Ok(proven) = serde_json::from_value::<U256>(value.clone())
+    {
+        *value = json!(proven ^ U256::from(1));
+    }
+}
 
 /// Entries asked for per list request, the most the node serves.
 const PAGE: u64 = 100;
@@ -114,7 +138,7 @@ impl EezClient {
 
     /// Pins the block that the configured tag points at now.
     pub(super) async fn pin(&self) -> Result<At<'_>> {
-        let block = self.head(self.cfg.block_tag).await?;
+        let block = self.rpc.block(&self.selector()).await?;
         self.pin_block(block).await
     }
 
@@ -135,24 +159,60 @@ impl At<'_> {
 
     async fn call<T: DeserializeOwned>(&self, method: &str, mut params: Vec<Value>) -> Result<T> {
         params.push(json!(format!("{:#x}", self.block.number)));
+        #[cfg(feature = "demo")]
+        if self.client.tamper.load(Ordering::Relaxed) {
+            let mut answer: Value = self.client.rpc.call(method, Value::Array(params)).await?;
+            flip_a_proof_value(&mut answer);
+            return Ok(serde_json::from_value(answer).map_err(ErrorKind::from)?);
+        }
         self.client.rpc.call(method, Value::Array(params)).await
+    }
+
+    /// Runs the check of one answer and records its outcome. `values` counts the fields that the check compares.
+    fn verify<T>(
+        &self,
+        block: &BlockRef,
+        proofs: &[EIP1186AccountProofResponse],
+        values: usize,
+        check: impl FnOnce() -> std::result::Result<T, VerifyError>,
+    ) -> Result<T> {
+        let started = Instant::now();
+        match check() {
+            Ok(value) => {
+                let tier = self.client.cfg.block_tag;
+                let read = read_of(block, proofs, values, tier, started.elapsed());
+                self.client.stats.passed(read);
+                Ok(value)
+            }
+            Err(error) => {
+                self.client.stats.rejected(&error);
+                Err(ErrorKind::from(error).into())
+            }
+        }
     }
 
     pub async fn chain_info(&self) -> Result<types::ChainInfo> {
         let info: types::ChainInfo = self.call("hopr_chainInfo", vec![]).await?;
-        verify_chain_info(&info, self.trusted(), self.client.cfg.chain_id).map_err(ErrorKind::from)?;
+        // Both domain separators and the total supply.
+        self.verify(&info.block, &info.proof, 3, || {
+            verify_chain_info(&info, self.trusted(), self.client.cfg.chain_id)
+        })?;
         Ok(info)
     }
 
     pub async fn balance(&self, address: Address) -> Result<U256> {
         let balance: types::Balance = self.call("hopr_getBalance", vec![json!(address)]).await?;
-        verify_balance(&balance, self.trusted(), address).map_err(ErrorKind::from)?;
+        self.verify(&balance.block, &balance.proof, 1, || {
+            verify_balance(&balance, self.trusted(), address)
+        })?;
         Ok(balance.balance)
     }
 
     async fn slots(&self, address: Address, slots: &[B256]) -> Result<Vec<U256>> {
         let proofs: Proofs = self.call("hopr_getProofs", vec![json!(address), json!(slots)]).await?;
-        Ok(verify_slots(&proofs, self.trusted(), address, slots).map_err(ErrorKind::from)?)
+        self.verify(&proofs.block, &proofs.proof, slots.len(), || {
+            verify_slots(&proofs, self.trusted(), address, slots)
+        })
     }
 
     pub async fn account(&self, query: AccountQuery) -> Result<Option<types::Account>> {
@@ -161,7 +221,11 @@ impl At<'_> {
             AccountQuery::KeyId(key_id) => json!(key_id),
         };
         let response: AccountResponse = self.call("hopr_getAccount", vec![param]).await?;
-        verify_account(&response, self.trusted(), query).map_err(ErrorKind::from)?;
+        // Key id, chain key, packet key and multiaddress, or that there is no account.
+        let values = if response.account.is_some() { 4 } else { 1 };
+        self.verify(&response.block, &response.proof, values, || {
+            verify_account(&response, self.trusted(), query)
+        })?;
         Ok(response.account)
     }
 
@@ -181,7 +245,9 @@ impl At<'_> {
 
     pub async fn account_count(&self) -> Result<u64> {
         let list: List<types::Account> = self.call("hopr_listAccounts", vec![json!(0), json!(0)]).await?;
-        verify_account_list(&list, self.trusted(), 0, 0).map_err(ErrorKind::from)?;
+        self.verify(&list.block, &list.proof, 1, || {
+            verify_account_list(&list, self.trusted(), 0, 0)
+        })?;
         Ok(list.total)
     }
 
@@ -190,7 +256,10 @@ impl At<'_> {
         let mut from = 0;
         loop {
             let list: List<types::Account> = self.call("hopr_listAccounts", vec![json!(from), json!(PAGE)]).await?;
-            verify_account_list(&list, self.trusted(), from, PAGE).map_err(ErrorKind::from)?;
+            // The total, and four fields of each account.
+            self.verify(&list.block, &list.proof, 1 + 4 * list.items.len(), || {
+                verify_account_list(&list, self.trusted(), from, PAGE)
+            })?;
             all.extend(list.items);
             from += PAGE;
             if from >= list.total {
@@ -206,7 +275,10 @@ impl At<'_> {
             let list: List<ChannelItem> = self
                 .call("hopr_listAllChannels", vec![json!(from), json!(PAGE)])
                 .await?;
-            verify_all_channels(&list, self.trusted(), from, PAGE).map_err(ErrorKind::from)?;
+            // The total, and the parties and five fields of each channel.
+            self.verify(&list.block, &list.proof, 1 + 7 * list.items.len(), || {
+                verify_all_channels(&list, self.trusted(), from, PAGE)
+            })?;
             all.extend(list.items.into_iter().map(Edge::from));
             from += PAGE;
             if from >= list.total {
@@ -221,7 +293,9 @@ impl At<'_> {
         loop {
             let params = vec![json!(node), json!(direction), json!(from), json!(PAGE)];
             let list: List<ChannelItem> = self.call("hopr_listChannels", params).await?;
-            verify_channel_list(&list, self.trusted(), node, direction, from, PAGE).map_err(ErrorKind::from)?;
+            self.verify(&list.block, &list.proof, 1 + 7 * list.items.len(), || {
+                verify_channel_list(&list, self.trusted(), node, direction, from, PAGE)
+            })?;
             all.extend(list.items.into_iter().map(Edge::from));
             from += PAGE;
             if from >= list.total {
@@ -234,7 +308,10 @@ impl At<'_> {
         let channel: types::Channel = self
             .call("hopr_getChannelBetween", vec![json!(source), json!(destination)])
             .await?;
-        verify_channel_between(&channel, self.trusted(), source, destination).map_err(ErrorKind::from)?;
+        // Balance, ticket index, closure time, epoch and status.
+        self.verify(&channel.block, &channel.proof, 5, || {
+            verify_channel_between(&channel, self.trusted(), source, destination)
+        })?;
         // A channel that was never opened has epoch zero.
         Ok((channel.data.epoch != 0).then_some(Edge {
             id: channel.channel_id,

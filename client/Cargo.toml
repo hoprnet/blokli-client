@@ -55,6 +55,8 @@ hopr-types = { workspace = true, features = ["crypto", "primitive"] }
 
 [features]
 curvy = []
+# For demonstrations only: lets `EezClient` corrupt proofs on purpose. Never enable it in a real client.
+demo = ["eez"]
 # Second backend that talks to the `hopr_*` JSON-RPC API of an EEZ node and verifies storage proofs.
 eez = [
   "dep:alloy-consensus",

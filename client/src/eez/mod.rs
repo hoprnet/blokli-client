@@ -17,6 +17,8 @@
 //! - logs, which only tell subscriptions what to re-read, so a node can withhold updates;
 //! - native balances, nonces, fee estimates and receipts.
 //!
+//! [`EezClient::verification_stats`] tells how much was verified.
+//!
 //! # Trust anchor
 //!
 //! The default [`TrustedHeads`] asks the same node for the block hash. **This is not trustless**: it only checks that
@@ -36,17 +38,21 @@
 mod queries;
 mod reads;
 mod rpc;
+mod stats;
 mod subscriptions;
 mod transactions;
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "demo")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 
-use self::rpc::Rpc;
+pub use self::stats::{VerificationStats, VerifiedRead};
+use self::{rpc::Rpc, stats::Recorder};
 use crate::{
     api::Result,
     errors::{BlokliClientError, ErrorKind},
@@ -147,6 +153,11 @@ pub struct EezClient {
     cfg: Arc<EezClientConfig>,
     rpc: Rpc,
     heads: Arc<dyn TrustedHeads>,
+    /// Read instead of the block of the configured tag.
+    block: Option<u64>,
+    stats: Arc<Recorder>,
+    #[cfg(feature = "demo")]
+    tamper: Arc<AtomicBool>,
 }
 
 impl EezClient {
@@ -157,6 +168,10 @@ impl EezClient {
             heads: Arc::new(NodeHeads(rpc.clone())),
             cfg: Arc::new(cfg),
             rpc,
+            block: None,
+            stats: Arc::default(),
+            #[cfg(feature = "demo")]
+            tamper: Arc::default(),
         })
     }
 
@@ -165,6 +180,39 @@ impl EezClient {
     pub fn with_trusted_heads(mut self, heads: Arc<dyn TrustedHeads>) -> Self {
         self.heads = heads;
         self
+    }
+
+    /// Returns a client whose queries all read block `number`, so that several of them see the same state.
+    ///
+    /// Use [`ChainInfo::block_number`](crate::types::ChainInfo) to get the block of the configured tag. Nonces and
+    /// transactions are not affected. The statistics are shared with this client.
+    #[must_use]
+    pub fn at_block(&self, number: u64) -> Self {
+        Self {
+            block: Some(number),
+            ..self.clone()
+        }
+    }
+
+    /// What the verified reads of this client and its clones have covered so far.
+    pub fn verification_stats(&self) -> VerificationStats {
+        self.stats.snapshot()
+    }
+
+    /// **For demonstrations only.** While enabled, one byte of one storage proof value of every answer is flipped
+    /// before verification, so that reads fail with [`ErrorKind::Verification`]. Applies to this client and its
+    /// clones.
+    #[cfg(feature = "demo")]
+    pub fn set_tamper(&self, enabled: bool) {
+        self.tamper.store(enabled, Ordering::Relaxed);
+    }
+
+    /// The selector of the block that reads go to.
+    fn selector(&self) -> String {
+        match self.block {
+            Some(number) => format!("{number:#x}"),
+            None => self.cfg.block_tag.as_str().to_owned(),
+        }
     }
 
     /// Returns the configuration.

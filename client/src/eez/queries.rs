@@ -114,7 +114,7 @@ impl BlokliQueryClient for EezClient {
     }
 
     async fn query_native_balance(&self, address: &ChainAddress) -> Result<NativeBalance> {
-        let params = json!([Address::from(*address), self.cfg.block_tag.as_str()]);
+        let params = json!([Address::from(*address), self.selector()]);
         let wei: U256 = self.rpc.call("eth_getBalance", params).await?;
         Ok(NativeBalance {
             __typename: "NativeBalance".to_owned(),
