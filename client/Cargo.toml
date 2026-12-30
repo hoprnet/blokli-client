@@ -98,3 +98,7 @@ ignored = ["cynic-codegen"]
 
 [package.metadata.docs.rs]
 all-features = true
+
+[[example]]
+name              = "eez_live"
+required-features = ["eez"]

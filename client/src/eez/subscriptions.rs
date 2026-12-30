@@ -274,6 +274,10 @@ impl EezClient {
 
 type Nothing<T> = stream::Empty<Result<T>>;
 
+/// A stream that never yields: used where EEZ has no such registry, so callers that keep a
+/// subscription open (hopr-chain-connector does for services) keep running.
+type Never<T> = stream::Pending<Result<T>>;
+
 impl BlokliSubscriptionClient for EezClient {
     fn subscribe_channels(&self, selector: ChannelSelector) -> Result<impl Stream<Item = Result<Channel>> + Send> {
         check_safe_filter(&selector)?;
@@ -325,20 +329,20 @@ impl BlokliSubscriptionClient for EezClient {
     }
 
     fn subscribe_services(&self, _: ServiceSelector) -> Result<impl Stream<Item = Result<ServiceUpdate>> + Send> {
-        Err::<Nothing<ServiceUpdate>, _>(unsupported("services"))
+        Ok::<Never<ServiceUpdate>, _>(stream::pending())
     }
 
     fn subscribe_service_types(
         &self,
         _: Option<ServiceTypeId>,
     ) -> Result<impl Stream<Item = Result<ServiceTypeUpdate>> + Send> {
-        Err::<Nothing<ServiceTypeUpdate>, _>(unsupported("services"))
+        Ok::<Never<ServiceTypeUpdate>, _>(stream::pending())
     }
 
     fn subscribe_service_registry_config(
         &self,
     ) -> Result<impl Stream<Item = Result<ServiceRegistryConfig>> + Send + 'static> {
-        Err::<Nothing<ServiceRegistryConfig>, _>(unsupported("services"))
+        Ok::<Never<ServiceRegistryConfig>, _>(stream::pending())
     }
 
     fn subscribe_safe_hopr_approval(

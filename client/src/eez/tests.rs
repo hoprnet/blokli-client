@@ -796,6 +796,11 @@ async fn unsupported_operations_fail() -> anyhow::Result<()> {
     ));
     assert!(unsupported(client.query_safe_allowance(&ALICE.0.0).await.err()));
     assert!(unsupported(client.query_service_registry_config().await.err()));
+    // No service registry on EEZ: empty answers and an open stream, so the connector keeps running.
+    assert_eq!(client.count_services(ServiceSelector::Any).await?, 0);
+    assert!(client.query_services(ServiceSelector::Any).await?.is_empty());
+    assert!(client.subscribe_services(ServiceSelector::Any).is_ok());
+    assert!(client.subscribe_service_registry_config().is_ok());
     assert!(unsupported(
         client.query_token_balance(&ALICE.0.0, Token::XHOPR).await.err()
     ));

@@ -194,19 +194,23 @@ impl BlokliQueryClient for EezClient {
     }
 
     async fn count_services(&self, _: ServiceSelector) -> Result<u32> {
-        Err(unsupported("services"))
+        // No service registry exists on EEZ: the truthful answer is an empty set.
+        Ok(0)
     }
 
     async fn query_services(&self, _: ServiceSelector) -> Result<Vec<ServiceEntry>> {
-        Err(unsupported("services"))
+        // No service registry exists on EEZ: the truthful answer is an empty set.
+        Ok(Vec::new())
     }
 
     async fn query_live_services(&self, _: ServiceSelector) -> Result<Vec<ServiceEntry>> {
-        Err(unsupported("services"))
+        // No service registry exists on EEZ: the truthful answer is an empty set.
+        Ok(Vec::new())
     }
 
     async fn query_service_types(&self, _: Option<ServiceTypeId>) -> Result<Vec<ServiceTypeInfo>> {
-        Err(unsupported("services"))
+        // No service registry exists on EEZ: the truthful answer is an empty set.
+        Ok(Vec::new())
     }
 
     async fn query_service_registry_config(&self) -> Result<ServiceRegistryConfig> {
