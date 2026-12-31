@@ -3370,6 +3370,7 @@ dependencies = [
 [[package]]
 name = "eez-hopr-rpc"
 version = "0.1.0"
+source = "git+https://github.com/jeandemeusy/eez-rollup0?rev=ddba467d8982722f4549857bdb4abb17406232df#ddba467d8982722f4549857bdb4abb17406232df"
 dependencies = [
  "alloy-consensus 2.5.0",
  "alloy-primitives",
@@ -3385,6 +3386,7 @@ dependencies = [
 [[package]]
 name = "eez-native"
 version = "0.1.0"
+source = "git+https://github.com/jeandemeusy/eez-rollup0?rev=ddba467d8982722f4549857bdb4abb17406232df#ddba467d8982722f4549857bdb4abb17406232df"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",

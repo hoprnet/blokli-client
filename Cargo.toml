@@ -23,7 +23,6 @@ alloy-trie = { version = "0.9", default-features = false, features = [
   "ethereum",
   "std",
 ] }
-# Prototype only: path dependencies on the sibling eez-rollup0 worktree.
 anyhow = "1.0.103"
 async-broadcast = "0.7.2"
 async-trait = "0.1.89"
@@ -37,8 +36,9 @@ curvy-sdk = "0.2.0"
 curvy-types = "0.2.0"
 cynic = "3.13.2"
 cynic-codegen = "3.13.2"
-eez-hopr-rpc = { path = "../../eez/repos/eez-rollup0.worktrees/hopr-rpc/crates/eez-hopr-rpc", default-features = false }
-eez-native = { path = "../../eez/repos/eez-rollup0.worktrees/hopr-rpc/crates/eez-native" }
+# Prototype only: the `eez` feature uses crates of an eez-rollup0 fork, pinned to a commit.
+eez-hopr-rpc = { git = "https://github.com/jeandemeusy/eez-rollup0", rev = "ddba467d8982722f4549857bdb4abb17406232df", default-features = false }
+eez-native = { git = "https://github.com/jeandemeusy/eez-rollup0", rev = "ddba467d8982722f4549857bdb4abb17406232df" }
 eventsource-client = { version = "0.17.5", default-features = false }
 futures = "0.3.32"
 futures-time = "3.1.0"
